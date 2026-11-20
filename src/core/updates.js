@@ -20,7 +20,7 @@ export async function installUpdate(_update, onProgress = () => {}) {
   }
 }
 
-const RUNS = "https://api.github.com/repos/ItzSized/Boofer/actions/workflows/release.yml/runs?branch=main&event=push&per_page=10";
+const RUNS = "https://api.github.com/repos/SayroAlt/Boofer/actions/workflows/release.yml/runs?branch=main&event=push&per_page=10";
 
 /**
  * The build GitHub is making right now for a newer commit than `mine`, or null.
@@ -29,6 +29,8 @@ const RUNS = "https://api.github.com/repos/ItzSized/Boofer/actions/workflows/rel
  */
 export async function buildInProgress(mine) {
   const res = await fetch(RUNS, { headers: { Accept: "application/vnd.github+json" } });
+  // The code repository is private: without a login GitHub answers 404, so no build is shown.
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub ${res.status}`);
   const { workflow_runs: runs = [] } = await res.json();
   const running = runs.find((r) => r.status !== "completed");

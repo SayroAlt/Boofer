@@ -497,7 +497,8 @@ function renderLevel() {
 renderLevel();
 
 // GitHub links open in the browser; a newer release shows up next to the version.
-const REPO = "https://github.com/ItzSized/Boofer";
+// The code is private: only the releases repository is public.
+const REPO = "https://github.com/SayroAlt/Boofer-releases";
 const openUrl = (url) => (isTauri ? call("open_url", { url }) : window.open(url, "_blank"));
 $("repo-link").addEventListener("click", () => openUrl(REPO));
 // Version and updates: "Check" looks, then the same button installs (over this version).
@@ -570,7 +571,7 @@ system.then(({ os, installsUpdates }) => {
 
 // The commit this copy was built from (GitHub builds only), next to the version: a link to it.
 let buildCommit = null;
-$("build-link").addEventListener("click", () => buildCommit && openUrl(`${REPO}/commit/${buildCommit}`));
+$("build-link").addEventListener("click", () => buildCommit && openUrl(`${REPO}/releases/latest`));
 
 // What an update brings: the commits between this build and the update's, from GitHub.
 async function showNewCommits(theirs) {
@@ -578,7 +579,7 @@ async function showNewCommits(theirs) {
   list.classList.add("hidden");
   if (!buildCommit || !theirs || theirs === buildCommit) return;
   try {
-    const res = await fetch(`https://api.github.com/repos/ItzSized/Boofer/compare/${buildCommit}...${theirs}`);
+    const res = await fetch(`https://api.github.com/repos/SayroAlt/Boofer/compare/${buildCommit}...${theirs}`);
     if (!res.ok) return;
     const { commits = [], ahead_by: ahead = commits.length } = await res.json();
     const shown = commits.slice(-15).reverse();
@@ -610,7 +611,7 @@ async function showNewCommits(theirs) {
 let watchedBuild = null;
 let buildTimer = null;
 let buildPoll = 0;
-$("build-title").addEventListener("click", () => watchedBuild && openUrl(`${REPO}/commit/${watchedBuild.sha}`));
+$("build-title").addEventListener("click", () => watchedBuild && openUrl(`${REPO}/releases`));
 
 async function watchBuild() {
   if (!isTauri || !buildCommit) return;

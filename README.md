@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/e2455168-d445-4a0e-b2cf-3031f2f9c7ab
 
 ### Windows 10 / 11
 
-👉 **[Latest version](https://github.com/ItzSized/Boofer/releases/latest)**, nothing to compile, pick one:
+👉 **[Latest version](https://github.com/SayroAlt/Boofer-releases/releases/latest)**, nothing to compile, pick one:
 
 - **`Boofer_…_x64-setup.exe`**: installer (recommended), no admin rights needed
 - **`Boofer_…_x64_en-US.msi`**: MSI installer, for the whole PC
@@ -22,7 +22,7 @@ Nothing else to install: the installers add WebView2 if it's missing (already th
 
 ### Linux (x86_64)
 
-👉 **[Latest version](https://github.com/ItzSized/Boofer/releases/latest)**, pick one:
+👉 **[Latest version](https://github.com/SayroAlt/Boofer-releases/releases/latest)**, pick one:
 
 - **`Boofer_…_amd64.deb`** for Ubuntu and Debian (recommended): `sudo apt install ./Boofer_…_amd64.deb`. It doesn't update itself: **Settings → Check for updates** tells you when there's a new version and opens its download page.
 - **`Boofer_…_amd64.AppImage`** for other distributions: nothing to install, `chmod +x` it and run it. It updates itself. Claude Code's hooks need `curl`: install it if you don't have it (the `.deb` does).
@@ -38,7 +38,7 @@ What you need and what's different from Windows:
 
 ### What's new
 
-What changed in each version: [CHANGELOG.md](CHANGELOG.md), the notes of each [release](https://github.com/ItzSized/Boofer/releases), or **Settings → What's new** in the app.
+What changed in each version: [CHANGELOG.md](CHANGELOG.md), the notes of each [release](https://github.com/SayroAlt/Boofer-releases/releases), or **Settings → What's new** in the app.
 
 ## What it does
 
