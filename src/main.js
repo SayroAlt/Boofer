@@ -16,6 +16,7 @@ import { applyAnimations } from "./core/animations.js";
 import { buildInProgress, findUpdate, installUpdate } from "./core/updates.js";
 import { describeCost, toolTotal } from "./core/task-cost.js";
 import { Tracker } from "./core/tracker.js";
+import { noteMissionFinish } from "./core/orchestrator.js";
 import { configureSound, playAttention, playDone, playError } from "./audio/chime.js";
 import { createBubble } from "./ui/bubble.js";
 import { createMascot } from "./ui/mascot.js";
@@ -116,6 +117,22 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
   let windowTitle = "";
   let pinnedKey = null;
   let spotlight = null; // { key, until }
+  let lastWaiting = null;
+  function waitingSessions() {
+    const ids = [card.sessionId(), guard.sessionId()].filter(Boolean).map(id => `claude-code:${id}`);
+    return sessions.filter(s => s.state === State.ATTENTION || ids.includes(s.key));
+  }
+  function nextWaiting() {
+    const waiting = waitingSessions();
+    if (!waiting.length) return false;
+    const index = waiting.findIndex(s => s.key === lastWaiting);
+    const session = waiting[(index + 1) % waiting.length];
+    lastWaiting = pinnedKey = session.key;
+    spotlight = null;
+    render();
+    focusSession(session);
+    return true;
+  }
 
   const tabs = createTabs(document.getElementById("tabs"), {
     progressOf: (s) => eta.progress(s),
@@ -150,6 +167,9 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
 
   function render() {
     const selected = selectedSession();
+    const waiting = waitingSessions();
+    app.classList.toggle("needs-you", waiting.length > 0 || sessions.some(s => s.state === State.ERROR));
+    mascotEl.title = waiting.length ? "Click to visit the next waiting session" : "";
     const state = asking() ? State.ATTENTION : (selected?.state ?? State.IDLE);
     mascot.setState(state, asking() ? claudeCode.color : selected?.color);
     const context = contexts.get(selected?.key) ?? null;
@@ -257,6 +277,12 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     const silent = !settings.sounds || settings.volume <= 0;
     if (isTauri) invoke("notify", { title: session.headline ?? `${session.project || session.agent} is done!`, body: notifyBody(session), silent });
     if (compactOnly) return;
+    if (!session.details?.interrupted) {
+      try {
+        const linked = noteMissionFinish(localStorage, session.key);
+        if (linked.length) speech.tell(`Review “${linked[0].title}” in Orchestrator`, 6000);
+      } catch { /* Mission storage may be unavailable. Agent tracking continues. */ }
+    }
     if (session.details?.webUsage) recordWebAnswer(session.details.webUsage);
     // What it cost (bubble, history): needs fresh usage numbers, so it comes a moment later.
     taskCost(session, { final: true }).then((cost) => {
@@ -476,6 +502,7 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     if (settingsLoaded && !settings.follow && next.follow) speech.say("follow");
     settingsLoaded = true;
     settings = next;
+    app.classList.toggle("compact-mode", Boolean(settings.compactMode));
     configureSound({ sounds: settings.sounds && !settings.dnd, volume: settings.volume, soundTheme: settings.soundTheme });
     document.documentElement.classList.toggle("stream", Boolean(settings.streamMode));
     const dndEl = document.getElementById("dnd");
@@ -730,6 +757,7 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
       [menu.isOpen() && menu.el, card.isOpen() && card.el, guard.isOpen() && guard.el, tabs.isOpen() && tabs.el, usageBar.el, bubbleEl.classList.contains("clickable") && bubbleEl].filter(Boolean),
     isTauri,
     onClose: quit,
+    onAttention: nextWaiting,
     onWindowTitle,
     sleepAfterMs: () => settings.sleepAfter * 1000,
     onMoment: (kind) => speech.say(kind),

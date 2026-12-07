@@ -70,6 +70,7 @@ export function createPermissionCard(el, { agentName, color, resolve, onChange }
   return {
     el,
     isOpen: () => queue.length > 0,
+    sessionId: () => queue[0]?.payload?.session_id,
     add(request) {
       queue.push(request);
       render();

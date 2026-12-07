@@ -56,7 +56,7 @@ export class CodexAdapter extends AgentAdapter {
         const turn = this.#turn(id);
         this.#turns.delete(id);
         const took = duration(Date.now() - turn.startedAt);
-        if (p.kind === "aborted") return out(turn, { state: State.DONE, headline: "Codex stopped", label: `Interrupted after ${took}` });
+        if (p.kind === "aborted") return { ...out(turn, { state: State.DONE, headline: "Codex stopped", label: `Interrupted after ${took}` }), details: { ...this.#details(turn, p.model), interrupted: true } };
         return out(turn, { state: State.DONE, headline: `${p.project || this.name} is done!`, label: `Done in ${took}` });
       }
       default:

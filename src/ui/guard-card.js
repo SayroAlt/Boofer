@@ -72,6 +72,7 @@ export function createGuardCard(el, { agentName, resolve, onChange }) {
   return {
     el,
     isOpen: () => queue.length > 0,
+    sessionId: () => queue[0]?.payload?.session_id,
     add(request) {
       queue.push({ ...request, at: Date.now() });
       render();

@@ -21,6 +21,7 @@ pub struct Settings {
     pub target_apps: Vec<String>,
     /// « Suis-moi » : hops onto whatever window is in front, from app to app.
     pub follow: bool,
+    pub compact_mode: bool,
     /// Glides toward the mouse cursor when it goes far.
     pub glide: bool,
     pub sounds: bool,
@@ -87,6 +88,7 @@ impl Default for Settings {
             display: "editor".into(),
             target_apps: vec!["antigravity".into(), "agy".into(), "code".into(), "cursor".into(), "web-ai".into()],
             follow: false,
+            compact_mode: false,
             glide: false,
             sounds: true,
             volume: 0.8,

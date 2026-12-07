@@ -15,6 +15,10 @@ body {
   width: 248px;
   height: 440px;
 }
+#app.compact-mode:not(.hovering,.needs-you,.asking) :is(#tabs,#bubble,#usage-bar) {
+  visibility: hidden;
+  pointer-events: none;
+}
 
 .mascot {
   --agent: #a78bfa;

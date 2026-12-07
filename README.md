@@ -47,7 +47,8 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md), the notes of each [r
 - **Overview** is the new home: live agent sessions, requests needing attention, ready missions and today's activity in one place. The purple night panels and ghost artwork follow Boofer's visual identity.
 - **Orchestrator** is a local mission board: write a brief, assign Claude Code, Codex, Antigravity or another tool, and optionally wait for a previous mission. Copy the prompt into that tool, start tracking, then mark the mission done to unlock the next one.
 - Missions persist on this device. Dependencies prevent premature starts, reopening prerequisites of active work, and deleting missions that other work needs.
-- This first version coordinates manual handoffs: it does not launch agent processes or infer mission completion from a session. The live overview and the mission board keep their own statuses.
+- On a running mission, choose **Link session**. When that session finishes a turn, the board offers **Confirm done**. Confirming lists the dependent missions you can start next.
+- Click the ghost to visit the next session waiting for you. **Settings → Ghost → Compact mode** hides activity cards until you hover or a session needs attention.
 - Open either page from the ghost's right-click menu or the settings navigation. Browser development mode labels its sample sessions explicitly.
 
 To check the mission rules: `node --test --test-isolation=none tests/orchestrator.test.js`.

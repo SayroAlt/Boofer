@@ -1,5 +1,5 @@
 import logo from "../../assets/icon.png";
-import { AGENTS, MISSION_KEY, ACTIVE, readMissions, blockedBy, transition, removeMission, missionPrompt, summarize } from "../core/orchestrator.js";
+import { AGENTS, MISSION_KEY, REVIEW_PREFIX, ACTIVE, readMissions, blockedBy, transition, removeMission, missionPrompt, summarize, needsReview } from "../core/orchestrator.js";
 import { loadHistory, todayStats } from "../core/history.js";
 import { duration } from "../core/format.js";
 
@@ -29,7 +29,12 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
       <label class="cc-wide">Starts after<select name="dependsOn" id="cc-dependency"><option value="">No dependency — ready to start</option></select></label>
       <button class="cc-button cc-primary" type="submit">+ Add mission</button>
     </form></details>
-    <div id="cc-board" class="cc-board"></div>`;
+    <div id="cc-board" class="cc-board"></div>
+    <dialog id="cc-link" class="cc-panel m-auto"><form method="dialog" class="grid gap-3">
+      <label>Live session<select id="cc-session-choice" class="block w-full"></select></label>
+      <p class="cc-note">When this session finishes a turn, review the result here.</p>
+      <div><button value="cancel" class="cc-button">Cancel</button> <button value="save" class="cc-button cc-primary">Save link</button></div>
+    </form></dialog>`;
   const message = (text) => { document.getElementById("cc-message").textContent = text; };
   if (!readable) message("Saved missions could not be read. They have been kept; changes are disabled to protect them.");
 
@@ -41,6 +46,19 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
     renderOverview();
   }
   const form = document.getElementById("cc-form");
+  const dialog = document.getElementById("cc-link");
+  const choice = document.getElementById("cc-session-choice");
+  let linking = null;
+  dialog.addEventListener("close", () => {
+    if (dialog.returnValue !== "save") return;
+    const mission = missions.find(m => m.id === linking && m.status === "running");
+    if (!mission || (mission.sessionKey || "") === choice.value) return;
+    try {
+      save(missions.map(m => m !== mission ? m : { ...m, sessionKey: choice.value,
+        sessionLabel: choice.selectedOptions[0].textContent, linkToken: choice.value ? crypto.randomUUID() : null }));
+      message(choice.value ? "Session linked." : "Session unlinked.");
+    } catch (error) { message(error.message); }
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
@@ -68,7 +86,8 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
           <p class="cc-brief">${esc(m.prompt)}</p>${blocked ? `<p class="cc-blocked">Waiting for: ${esc(blocked)}</p>` : ""}
           <div class="cc-actions"><button class="cc-button" data-action="copy" data-id="${esc(m.id)}">Copy prompt</button>
           ${status === "queued" ? `<button class="cc-button cc-primary" data-action="running" data-id="${esc(m.id)}" ${blocked ? "disabled" : ""}>Start tracking</button>` : ""}
-          ${status === "running" ? `<button class="cc-button cc-primary" data-action="done" data-id="${esc(m.id)}">Mark done</button>` : ""}
+          ${status === "running" ? `<button class="cc-button" data-action="link" data-id="${esc(m.id)}">${m.sessionKey ? esc(m.sessionLabel) : "Link session"}</button>
+            <button class="cc-button cc-primary" data-action="done" data-id="${esc(m.id)}">${needsReview(localStorage, m) ? "Session finished · Confirm done" : "Mark done"}</button>` : ""}
           ${status !== "queued" ? `<button class="cc-button" data-action="queued" data-id="${esc(m.id)}">Requeue</button>` : ""}
           <button class="cc-button" data-action="delete" data-id="${esc(m.id)}" ${missions.some((other) => other.dependsOn === m.id) ? 'disabled title="Other missions depend on this one"' : ""}>Delete</button></div></article>`;
       }).join("") : empty("No missions here yet.")}</section>`;
@@ -81,14 +100,25 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
     const mission = missions.find((m) => m.id === id);
     if (!mission) return;
     try {
-      if (action === "copy") {
+      if (action === "link") {
+        linking = id;
+        const options = sessions.map(s => new Option(`${s.project || s.agent} · ${s.agent} · ${s.key}`, s.key));
+        if (mission.sessionKey && !options.some(o => o.value === mission.sessionKey)) options.push(new Option(mission.sessionLabel, mission.sessionKey));
+        choice.replaceChildren(new Option("No linked session", ""), ...options);
+        choice.value = mission.sessionKey || "";
+        dialog.returnValue = "";
+        dialog.showModal();
+      } else if (action === "copy") {
         await navigator.clipboard.writeText(missionPrompt(mission, missions));
         message(`Prompt copied. Paste it into ${mission.agent} to launch the work.`);
       } else if (action === "delete") {
         if (window.confirm(`Delete “${mission.title}”?`)) { save(removeMission(missions, id)); message("Mission deleted."); }
       } else {
-        save(transition(missions, id, action));
-        message(action === "running" ? "Tracking started. Paste the prompt in your agent to run it." : "Mission updated.");
+        const updated = transition(missions, id, action);
+        if (action !== "running") Object.assign(updated.find(m => m.id === id), { sessionKey: "", sessionLabel: "", linkToken: null });
+        save(updated);
+        const unlocked = action === "done" ? missions.filter(m => m.status === "queued" && m.dependsOn === id) : [];
+        message(unlocked.length ? `Ready to start: ${unlocked.map(m => m.title).join(", ")}` : action === "running" ? "Tracking started. Paste the prompt in your agent to run it." : "Mission updated.");
       }
     } catch (error) { message(`Could not complete the action: ${error.message}`); }
   });
@@ -119,6 +149,7 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
   }) : Promise.resolve();
   listening.catch(() => { overview.querySelector(".cc-connection").textContent = "Could not connect to live sessions. Reopen Boofer to retry."; });
   window.addEventListener("storage", (event) => {
+    if (event.key?.startsWith(REVIEW_PREFIX)) { renderBoard(); return; }
     if (event.key !== MISSION_KEY && event.key !== null) return;
     try { missions = readMissions(localStorage); readable = true; renderBoard(); renderOverview(); }
     catch { readable = false; message("Saved missions could not be read. Changes are disabled."); }
@@ -129,16 +160,15 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
     start(next) {
       this.stop(); page = next;
       renderOverview();
-      if (next !== "overview") return;
       const refresh = async () => {
         if (isTauri) {
-          try { await listening; if (page === "overview") await emit("live-request"); } catch { /* Connection state remains visible. */ }
+          try { await listening; if (page === next) await emit("live-request"); } catch { /* Connection state remains visible. */ }
         } else {
           sessions = [
             { agent: "Claude Code", project: "Boofer", state: "tool", label: "Building the settings page" },
             { agent: "Codex", project: "Boofer", state: "attention", label: "Waiting for your approval" },
             { agent: "Antigravity", project: "Website", state: "idle", label: "Ready for the next task" },
-          ];
+          ].map(s => ({ ...s, key: `demo:${s.agent}` }));
         }
         if (page === "overview") renderOverview();
       };

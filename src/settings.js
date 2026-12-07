@@ -244,6 +244,7 @@ function render() {
   renderEditors();
 
   $("follow").checked = settings.follow || settings.display === "follow";
+  $("compact-mode").checked = Boolean(settings.compactMode);
   $("glide").checked = settings.glide;
   $("sleep").value = String(settings.sleepAfter);
   $("sounds").checked = settings.sounds;
@@ -425,6 +426,7 @@ $("custom-editor").addEventListener("keydown", (e) => {
   e.target.value = "";
   if (!settings.targetApps.includes(id)) save({ targetApps: [...settings.targetApps, id] });
 });
+$("compact-mode").addEventListener("change", (e) => save({ compactMode: e.target.checked }));
 $("follow").addEventListener("change", (e) =>
   save({ follow: e.target.checked, ...(settings.display === "follow" ? { display: "everywhere" } : {}) }),
 );

@@ -27,7 +27,7 @@ const inside = (p, r, pad = 0) =>
  * Everything that makes the ghost feel alive: eyes that follow the cursor,
  * hover/pat reactions, sleep, idle tricks, and window click-through.
  */
-export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTauri, onClose, onWindowTitle, sleepAfterMs, onMoment = () => {} }) {
+export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTauri, onClose, onWindowTitle, sleepAfterMs, onAttention, onMoment = () => {} }) {
   const win = isTauri ? getCurrentWindow() : null;
   const body = () => mascotEl.querySelector(".body").getBoundingClientRect();
   const face = mascotEl.querySelector(".ghost");
@@ -106,10 +106,13 @@ export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTaur
 
     const wasHovering = app.classList.contains("hovering");
     if (moved) pointerGone = false;
-    const hovering = visible && !pointerGone && (inside(t, b, 8) || (wasHovering && inside(t, closeBtn.getBoundingClientRect(), 6)));
+    const panels = [...app.querySelectorAll("#tabs, #bubble, #usage-bar")];
+    const overPanel = wasHovering && app.classList.contains("compact-mode") && panels.some(el => inside(t, el.getBoundingClientRect(), 12));
+    const hovering = visible && !pointerGone && (inside(t, b, 12) || overPanel || (wasHovering && inside(t, closeBtn.getBoundingClientRect(), 6)));
     app.classList.toggle("hovering", hovering);
-    setIgnore(!visible || !(hovering || targets().some((el) => inside(t, el.getBoundingClientRect(), 4))));
-    setClickRegion(visible ? [b, closeBtn.getBoundingClientRect(), ...targets().map((el) => el.getBoundingClientRect())] : []);
+    const hitTargets = targets().filter(el => getComputedStyle(el).visibility !== "hidden");
+    setIgnore(!visible || !(hovering || hitTargets.some((el) => inside(t, el.getBoundingClientRect(), 4))));
+    setClickRegion(visible ? [b, closeBtn.getBoundingClientRect(), ...hitTargets.map((el) => el.getBoundingClientRect())] : []);
 
     if (moved) {
       lastMoveAt = Date.now();
@@ -187,7 +190,7 @@ export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTaur
     }
   });
   window.addEventListener("pointerup", () => {
-    if (press) pat();
+    if (press && !onAttention()) pat();
     press = null;
   });
 

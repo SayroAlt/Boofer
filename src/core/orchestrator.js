@@ -1,4 +1,17 @@
 export const MISSION_KEY = "boofer.missions.v1";
+export const REVIEW_PREFIX = "boofer.mission-review.";
+
+// Each link gets its own token. A late finish from an earlier run cannot confirm a new link.
+export function noteMissionFinish(storage, key) {
+  const linked = readMissions(storage).filter(m => m.status === "running" && m.sessionKey === key && m.linkToken);
+  for (const m of linked) storage.setItem(REVIEW_PREFIX + m.id, m.linkToken);
+  return linked;
+}
+
+export function needsReview(storage, mission) {
+  return mission.status === "running" && Boolean(mission.linkToken) &&
+    storage.getItem(REVIEW_PREFIX + mission.id) === mission.linkToken;
+}
 export const AGENTS = ["Claude Code", "Codex", "Antigravity", "Other"];
 export const ACTIVE = new Set(["thinking", "tool", "streaming", "compacting"]);
 
