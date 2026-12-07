@@ -10,6 +10,7 @@ import { createMascot } from "./ui/mascot.js";
 import { createUsageView } from "./ui/usage-view.js";
 import { createTokensView } from "./ui/tokens-view.js";
 import { createLiveView } from "./ui/live-view.js";
+import { createCommandCenter } from "./ui/command-center.js";
 import { createStorageView } from "./ui/storage-view.js";
 import { PERKS, levelFor, loadXp } from "./core/level.js";
 import { clockTime } from "./core/format.js";
@@ -721,17 +722,24 @@ setInterval(() => {
 }, 30_000);
 
 // One page per category. "settings" (tray, ghost menu) or an unknown name opens the first one.
-const PAGES = ["look", "ghost", "alerts", "agents", "today", "general", "models", "live", "tokens", "storage"];
+const PAGES = ["overview", "orchestrator", "look", "ghost", "alerts", "agents", "today", "general", "models", "live", "tokens", "storage"];
 let page = PAGES[0];
 function showPage(next) {
   page = PAGES.includes(next) ? next : PAGES[0];
-  document.querySelectorAll("[data-page]").forEach((tab) => tab.classList.toggle("selected", tab.dataset.page === page));
+  document.querySelectorAll("[data-page]").forEach((tab) => {
+    tab.classList.toggle("selected", tab.dataset.page === page);
+    if (tab.dataset.page === page) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  });
   for (const name of PAGES) $(`page-${name}`).classList.toggle("hidden", page !== name);
   if (page === "models") usage.refresh();
   if (page === "tokens") tokens.refresh();
   if (page === "storage") storage.show();
   if (page === "live") live.start();
   else live.stop();
+  if (["overview", "orchestrator"].includes(page)) commandCenter.start(page);
+  else commandCenter.stop();
+  document.querySelector("main > div").classList.toggle("command-layout", ["overview", "orchestrator"].includes(page));
   window.history.replaceState(null, "", `#${page}`);
 }
 document.querySelectorAll("[data-page]").forEach((tab) => tab.addEventListener("click", () => showPage(tab.dataset.page)));
@@ -739,6 +747,7 @@ const usage = createUsageView({ call, settings: () => settings, save });
 const tokens = createTokensView({ call, isTauri });
 const live = createLiveView({ call, isTauri, emit, listen });
 const storage = createStorageView({ call, isTauri, emit, listen });
+const commandCenter = createCommandCenter({ isTauri, emit, listen, navigate: showPage });
 $("install-hooks").addEventListener("click", async () => {
   try {
     await call("install_claude_hooks");

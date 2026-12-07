@@ -684,6 +684,8 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     ...demoItems(["task", "sessions", "compact", "request", "guard", "trick"]),
     { heading: "Agents" },
     ...appOnly([
+      { label: "◈ Overview", action: () => invoke("open_settings", { page: "overview" }) },
+      { label: "✦ Orchestrator", action: () => invoke("open_settings", { page: "orchestrator" }) },
       { label: "🟢 Live agents", action: () => invoke("open_settings", { page: "live" }) },
       { label: "📊 Model usage", action: () => invoke("open_settings", { page: "models" }) },
     ]),
