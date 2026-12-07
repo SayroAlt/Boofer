@@ -30,6 +30,7 @@ const inside = (p, r, pad = 0) =>
 export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTauri, onClose, onWindowTitle, sleepAfterMs, onMoment = () => {} }) {
   const win = isTauri ? getCurrentWindow() : null;
   const body = () => mascotEl.querySelector(".body").getBoundingClientRect();
+  const face = mascotEl.querySelector(".ghost");
   const isIdle = () => mascotEl.dataset.state === "idle";
 
   let ignoring = null;
@@ -89,13 +90,16 @@ export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTaur
     app.classList.toggle("away", !visible);
 
     const b = body();
-    const dx = t.x - (b.left + b.width / 2);
-    const dy = t.y - (b.top + b.height * 0.47);
-    const d = Math.hypot(dx, dy) || 1;
-    // Up to 2.6 SVG units: keeps the highlight inside the eye.
-    const reach = Math.min(2.6, d / 30) / d;
-    mascotEl.style.setProperty("--look-x", `${(dx * reach).toFixed(2)}px`);
-    mascotEl.style.setProperty("--look-y", `${(dy * reach).toFixed(2)}px`);
+    // Work in the drawing's coordinates so zoom, tilting and bobbing keep the same gaze.
+    const matrix = face.getScreenCTM();
+    if (matrix && matrix.a * matrix.d !== matrix.b * matrix.c) {
+      const cursor = new DOMPoint(t.x, t.y).matrixTransform(matrix.inverse());
+      const dx = cursor.x - 60;
+      const dy = cursor.y - 60;
+      const distance = Math.max(34, Math.hypot(dx, dy));
+      mascotEl.style.setProperty("--look-x", `${(6 * dx / distance).toFixed(2)}px`);
+      mascotEl.style.setProperty("--look-y", `${(5 * dy / distance).toFixed(2)}px`);
+    }
 
     mascotEl.classList.toggle("moving", moving);
     mascotEl.style.setProperty("--tilt", `${clamp(t.vx * 2, -14, 14)}deg`);
