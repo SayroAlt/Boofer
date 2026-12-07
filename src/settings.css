@@ -7,13 +7,13 @@
 .cc-page { --cc-muted: #716383; --cc-line: #e6ddf2; }
 [data-theme="dark"] .cc-page { --cc-muted: #b7a5cd; --cc-line: #39284e; }
 .cc-page > * + * { margin-top: 20px; }
-.cc-hero { position: relative; display: flex; align-items: center; gap: 20px; overflow: hidden; padding: 28px; border: 1px solid #783bb3; border-radius: 24px; color: #f9e3ff; background: radial-gradient(ellipse at 90% 100%, #4b02b3, transparent 70%), linear-gradient(125deg, #060118, #170053); box-shadow: inset 0 1px 0 #e398fd33, 0 8px 30px #4b02b31a; }
-.cc-hero > div { flex: 1; min-width: 0; }
+.cc-workspace-head { display: flex; align-items: center; gap: 12px; }
+.cc-workspace-head img { border-radius: 14px; }
+.cc-workspace-head h2 { flex: 1; font-size: clamp(18px, 3vw, 25px); font-weight: 750; letter-spacing: -.03em; }
+.cc-compose summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.cc-compose summary strong { color: #7632b7; }
+[data-theme="dark"] .cc-compose summary strong { color: #dbb2ff; }
 .cc-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; overflow-wrap: anywhere; }
-.cc-hero .cc-eyebrow { color: #e398fd; }
-.cc-hero h2 { margin: 10px 0; font-size: clamp(24px, 3vw, 36px); font-weight: 800; line-height: 1.15; letter-spacing: -.035em; }
-.cc-hero p:last-child { font-size: 13px; color: #d7bfea; line-height: 1.7; }
-.cc-hero img { width: 124px; height: 124px; flex-shrink: 0; border-radius: 32px; box-shadow: 0 0 30px #963eff55; }
 .cc-connection, .cc-note { font-size: 12px; color: var(--cc-muted); line-height: 1.7; }
 .cc-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .cc-stat, .cc-panel { border: 1px solid var(--cc-line); background: #fff; border-radius: 18px; padding: 20px; }
@@ -65,8 +65,6 @@
 #cc-message:empty { display: none; }
 @media (max-width: 850px) { .cc-board { grid-template-columns: 1fr; } }
 @media (max-width: 600px) {
-  .cc-hero { padding: 20px; gap: 12px; }
-  .cc-hero img { width: 64px; height: 64px; border-radius: 18px; }
   .cc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cc-columns, .cc-form { grid-template-columns: 1fr; }
   .cc-session { flex-wrap: wrap; }

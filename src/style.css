@@ -53,6 +53,24 @@ body {
   stop-color: var(--body-bottom);
 }
 
+.stop-mid { stop-color: color-mix(in srgb, var(--skin-top) 78%, var(--body-bottom)); }
+.mascot:is([data-skin="classique"], :not([data-skin])) { --skin-bottom: #ba88f4; --cheek: #ff84d6; }
+.signature-ring { fill: none; stroke-linecap: round; pointer-events: none; }
+.ring-far { stroke: #b773ff; stroke-width: 1.8; }
+.ring-near { stroke: #f1bfff; stroke-width: 2.4; filter: drop-shadow(0 0 2px #a32fff); }
+.orbit-glint { fill: #fff5ff; }
+.mascot[data-effect="orbite"] :is(.signature-ring, .orbit-glint) { display: none; }
+#companion-board {
+  white-space: nowrap;
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%) rotate(-3deg);
+  border: 1px solid #bc80ff; border-radius: 9px 5px 10px 5px; padding: 1px 9px 2px;
+  background: linear-gradient(155deg,#57269a,#230d43 70%); color: #fff0ff;
+  font: italic 800 13px/1.2 ui-rounded,system-ui,sans-serif; cursor: pointer;
+  box-shadow: inset 0 1px 0 #f3cfff66,0 1px 7px #7032b6;
+}
+#companion-board span { color: #e9b9ff; font-size: 10px; }
+#companion-board:focus-visible { outline: 2px solid white; }
+
 /* States tint the skin rather than replacing it, so every skin stays readable. */
 .mascot:is([data-state="thinking"], [data-state="tool"], [data-state="streaming"]) {
   --body-bottom: color-mix(in oklab, var(--agent) 45%, var(--skin-bottom));
@@ -131,7 +149,7 @@ body {
 }
 
 .mascot .arm {
-  fill: var(--body-bottom);
+  fill: color-mix(in srgb, var(--skin-top) 55%, var(--body-bottom));
   transform-origin: 50% 12%;
   transition: fill 0.4s;
 }

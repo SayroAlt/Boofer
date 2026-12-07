@@ -13,24 +13,23 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
   let missions = [], sessions = [], received = false, timer, page, readable = true;
   let lastSeen = 0;
   try { missions = readMissions(localStorage); } catch { readable = false; }
-  const hero = (eyebrow, title, description) => `<section class="cc-hero"><div><p class="cc-eyebrow">${eyebrow}</p><h2>${title}</h2><p>${description}</p></div><img src="${logo}" alt="Boofer, your little ghost companion" width="124" height="124"></section>`;
-  overview.innerHTML = `${hero("YOUR AGENTS, ONE PLACE", "A little ghost. A bigger picture.", "See what is moving, what needs you, and what comes next.")}
+  const hero = (title, action, target) => `<section class="cc-workspace-head"><img src="${logo}" alt="" width="44" height="44"><h2>${title}</h2><button class="cc-button" data-go="${target}">${action} ↗</button></section>`;
+  overview.innerHTML = `${hero("Overview", "Missions", "orchestrator")}
     <p class="cc-connection"></p><div id="cc-metrics" class="cc-metrics"></div>
     <section class="cc-panel"><div class="cc-heading"><h3>Agent activity</h3><button data-go="live" class="cc-button">Details ↗</button></div><div id="cc-sessions"></div></section>
     <div class="cc-columns"><section class="cc-panel"><div class="cc-heading"><h3>Up next</h3><button data-go="orchestrator" class="cc-button">Plan work ↗</button></div><div id="cc-next"></div></section>
     <section class="cc-panel"><h3>Today’s activity</h3><div id="cc-today"></div><button data-go="today" class="cc-button">See history ↗</button></section></div>`;
-  orchestrator.innerHTML = `${hero("BOOFER ORCHESTRATOR", "Give every agent a mission.", "Plan the handoffs. Keep the whole project in sight.")}
-    <p class="cc-note">A local planning board. Copy a mission into your agent, then update its status here. Live sessions are shown in Overview; mission completion is confirmed by you.</p>
+  orchestrator.innerHTML = `${hero("Mission board", "Overview", "overview")}
     <p id="cc-message" role="status" aria-live="polite"></p>
-    <section class="cc-panel"><h3>New mission</h3><form id="cc-form" class="cc-form">
+    <details class="cc-panel cc-compose"><summary><strong>＋ New mission</strong><span id="cc-progress"></span></summary><form id="cc-form" class="cc-form">
       <label class="cc-wide">Mission title<input name="title" required maxlength="160" placeholder="Build the settings page"></label>
       <label>Project<input name="project" maxlength="240" placeholder="Boofer"></label>
       <label>Assign to<select name="agent">${AGENTS.map((a) => `<option>${a}</option>`).join("")}</select></label>
       <label class="cc-wide">Brief<textarea name="prompt" required maxlength="12000" rows="3" placeholder="Describe the outcome, constraints and how to verify the result."></textarea></label>
       <label class="cc-wide">Starts after<select name="dependsOn" id="cc-dependency"><option value="">No dependency — ready to start</option></select></label>
       <button class="cc-button cc-primary" type="submit">+ Add mission</button>
-    </form></section>
-    <div class="cc-heading"><h3>Mission board</h3><span id="cc-progress"></span></div><div id="cc-board" class="cc-board"></div>`;
+    </form></details>
+    <div id="cc-board" class="cc-board"></div>`;
   const message = (text) => { document.getElementById("cc-message").textContent = text; };
   if (!readable) message("Saved missions could not be read. They have been kept; changes are disabled to protect them.");
 
@@ -49,6 +48,8 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
     try {
       save([...missions, { ...values, title: values.title.trim(), prompt: values.prompt.trim(), project: values.project.trim(), id: crypto.randomUUID(), status: "queued" }]);
       form.reset();
+      form.closest("details").open = false;
+      form.closest("details").querySelector("summary").focus();
       message("Mission saved on this device.");
     } catch (error) { message(`Could not save: ${error.message}`); }
   });
@@ -103,10 +104,12 @@ export function createCommandCenter({ isTauri, emit, listen, navigate }) {
     const today = todayStats(loadHistory());
     document.getElementById("cc-today").innerHTML = `<p class="cc-total">${today.tasks} <span>finished tasks</span></p><p class="cc-note">${duration(today.ms)} of agent time · ${today.files} file changes</p>`;
   }
-  overview.addEventListener("click", (event) => {
+  function onNavigate(event) {
     const button = event.target.closest("[data-go]");
     if (button) navigate(button.dataset.go);
-  });
+  }
+  overview.addEventListener("click", onNavigate);
+  orchestrator.addEventListener("click", onNavigate);
   // Register before requesting to avoid dropping the first snapshot.
   const listening = isTauri ? listen("live-sessions", ({ payload }) => {
     sessions = Array.isArray(payload) ? payload : [];

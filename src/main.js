@@ -50,6 +50,10 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
   const tracker = new Tracker(bus);
   const mascotEl = document.getElementById("mascot");
   const mascot = createMascot(mascotEl);
+  const boardButton = document.getElementById("companion-board");
+  boardButton.addEventListener("click", () => isTauri
+    ? invoke("open_settings", { page: "orchestrator" })
+    : window.location.assign("./settings.html#orchestrator"));
   const eta = new EtaEstimator(); // shared by the bubble and the "🟢 Live" page
   const bubble = createBubble(document.getElementById("bubble"), { eta });
   const usageBar = createUsageBar(document.getElementById("usage-bar"), {
@@ -727,7 +731,7 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     closeBtn: document.getElementById("close"),
     fx: document.getElementById("fx"),
     targets: () =>
-      [menu.isOpen() && menu.el, card.isOpen() && card.el, guard.isOpen() && guard.el, tabs.isOpen() && tabs.el, usageBar.el, bubbleEl.classList.contains("clickable") && bubbleEl].filter(Boolean),
+      [boardButton, menu.isOpen() && menu.el, card.isOpen() && card.el, guard.isOpen() && guard.el, tabs.isOpen() && tabs.el, usageBar.el, bubbleEl.classList.contains("clickable") && bubbleEl].filter(Boolean),
     isTauri,
     onClose: quit,
     onWindowTitle,

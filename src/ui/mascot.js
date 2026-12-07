@@ -4,8 +4,11 @@ const sparkle = (x, y, delay) => `
       d="M0 -7 L1.8 -1.8 L7 0 L1.8 1.8 L0 7 L-1.8 1.8 L-7 0 L-1.8 -1.8 Z" />
   </g>`;
 
-const BODY = `M20 62 C20 32 38 14 60 14 C82 14 100 32 100 62 V106
-         q-6.67 10 -13.33 0 t-13.33 0 t-13.33 0 t-13.33 0 t-13.33 0 t-13.35 0 Z`;
+const BODY = `M15 74 C15 39 33 16 59 15 C86 13 103 36 103 68
+  C103 84 106 94 111 104 C114 114 105 121 97 116
+  C88 111 86 110 79 116 C72 123 67 121 60 115
+  C53 108 49 112 42 117 C33 125 29 115 24 111
+  C19 107 12 118 8 111 C5 105 15 91 15 74 Z`;
 
 // Effects (settings → Look → Effect): each item sits at (x, y) and plays its CSS animation
 // with its own delay, so the loop never looks in step.
@@ -32,8 +35,9 @@ const effects = () => `
 const svg = (gradientId) => `
 <svg viewBox="0 -14 120 156" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <defs>
-    <radialGradient id="${gradientId}" cx="38%" cy="28%" r="80%">
+    <radialGradient id="${gradientId}" cx="33%" cy="21%" r="88%">
       <stop offset="0%" class="stop-top" />
+      <stop offset="63%" class="stop-mid" />
       <stop offset="100%" class="stop-bottom" />
     </radialGradient>
     <clipPath id="${gradientId}-clip"><path d="${BODY}" /></clipPath>
@@ -65,11 +69,12 @@ const svg = (gradientId) => `
   </g>
 
   <g class="ghost">
+    <path class="signature-ring ring-far" d="M4 98 C-1 86 41 63 84 59 C107 55 119 58 116 67"/>
     <!-- Orbit ring (effect), back half: behind the body. -->
     <path class="fx fx-orbite orbit-back" d="M8 80 A52 12 0 0 1 112 80" />
 
-    <ellipse class="arm arm-l" cx="21" cy="82" rx="6" ry="10" />
-    <ellipse class="arm arm-r" cx="99" cy="82" rx="6" ry="10" />
+    <ellipse class="arm arm-l" cx="16" cy="84" rx="10" ry="13" />
+    <ellipse class="arm arm-r" cx="102" cy="72" rx="10" ry="13" />
 
     <!-- Accessories that grow out of the head: drawn behind the body so it hides their base. -->
     <g class="acc acc-oreilles">
@@ -93,7 +98,7 @@ const svg = (gradientId) => `
       <path transform="translate(80 36)" d="${STAR}" /><path transform="translate(40 104) scale(0.8)" d="${STAR}" />
     </g>
 
-    <ellipse class="halo" cx="60" cy="1" rx="22" ry="5" />
+    <g transform="rotate(-10 57 4)"><ellipse class="halo" cx="57" cy="4" rx="29" ry="6" /></g>
     <path class="sweat" d="M95 38 q5 8 0 11 q-5 -3 0 -11 z" />
 
     <g class="cheeks">
@@ -102,10 +107,10 @@ const svg = (gradientId) => `
     </g>
 
     <g class="eyes-open">
-      <ellipse cx="46" cy="61" rx="7.4" ry="8.2" />
-      <ellipse cx="74" cy="61" rx="7.4" ry="8.2" />
-      <circle class="shine" cx="48" cy="58" r="2.8" />
-      <circle class="shine" cx="76" cy="58" r="2.8" />
+      <ellipse cx="44" cy="60" rx="8.3" ry="11" />
+      <ellipse cx="76" cy="60" rx="8.3" ry="11" />
+      <circle class="shine" cx="46" cy="55" r="3.1" />
+      <circle class="shine" cx="78" cy="55" r="3.1" />
     </g>
     <g class="eyes-happy">
       <path d="M41 64 Q47 55 53 64" />
@@ -204,6 +209,8 @@ const svg = (gradientId) => `
 
     <!-- Orbit ring (effect), front half, and the little moon that goes round. -->
     <path class="fx fx-orbite orbit-front" d="M8 80 A52 12 0 0 0 112 80" />
+    <path class="signature-ring ring-near" d="M4 98 C8 111 65 100 96 85 C110 78 117 71 116 67"/>
+    <path class="orbit-glint" d="M15 94 Q15 100 21 101 Q15 101 14 108 Q14 102 8 101 Q14 100 15 94Z"/>
     <g class="fx fx-orbite orbit-x"><g class="orbit-y"><circle cx="60" cy="80" r="3.4" /></g></g>
   </g>
 
