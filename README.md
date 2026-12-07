@@ -137,6 +137,10 @@ To develop without recompiling: `npm run tauri dev` (the interface reloads on ev
 
 Each commit subject becomes one line of the release notes and of [CHANGELOG.md](CHANGELOG.md), so write it in English, for the people using Boofer ("Double-click opens Boofer"), with details as `- ` lines in the body. Subjects starting with `Version x.y.z` are left out. A version gathers the commits since the previous `vX.Y.Z` tag.
 
+## Connect Codex in your IDE
+
+For **Codex in an IDE (including Antigravity)**, no Claude hooks are needed: Boofer follows local `rollout-*.jsonl` and `rollout-*.jsonl.zst` files under `~/.codex/sessions` (or `$CODEX_HOME/sessions`). Start or resume a task to show it live. Sessions resumed in old date folders are supported, and the sessions folder may be created after Boofer starts. Codex running on a remote machine needs its session files available locally to be detected.
+
 ## Connect Claude Code
 
 The easiest way: **Settings → Claude Code → Connect**. Boofer adds its hooks to `~/.claude/settings.json` while keeping your settings (a `settings.json.booffer-backup` copy is made). Then restart Claude Code. If you had connected an older version, Boofer adds the new hooks (compaction) by itself at startup.

@@ -1,5 +1,5 @@
 //! Live watcher for Codex (desktop app, CLI, IDE extension).
-//! Codex writes each session to `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.zst` as it
+//! Codex writes sessions to `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl[.zst]` as it
 //! goes; we decode what is there so far and forward the new steps as `agent-event`
 //! with `source: "codex"` (see src/agents/codex.js).
 
@@ -27,10 +27,15 @@ struct Session {
 }
 
 pub fn start_watcher(app: AppHandle) {
-    let Some(root) = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|home| PathBuf::from(home).join(".codex").join("sessions"))
-        .filter(|root| root.is_dir())
+    let Some(root) = std::env::var_os("CODEX_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join(".codex"))
+        })
+        .map(|home| home.join("sessions"))
     else {
         return;
     };
@@ -72,9 +77,12 @@ pub fn start_watcher(app: AppHandle) {
     });
 }
 
-/// `rollout-*.jsonl.zst` files modified within ACTIVE, with their size and mtime.
+/// Rollouts modified within ACTIVE, including sessions resumed in old date folders.
 fn recent_files(root: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
-    let now = SystemTime::now();
+    recent_files_at(root, SystemTime::now())
+}
+
+fn recent_files_at(root: &Path, now: SystemTime) -> Vec<(PathBuf, u64, SystemTime)> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -84,12 +92,13 @@ fn recent_files(root: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
             let Ok(modified) = meta.modified() else { continue };
             let recent = now.duration_since(modified).map_or(true, |age| age < ACTIVE);
             let path = entry.path();
-            // Folders are YYYY/MM/DD: a folder untouched for a while holds no live session.
+            // Appending to a rollout does not update its parent directory's mtime.
+            // Inspect old date folders too: an IDE can resume a session weeks later.
             if meta.is_dir() {
-                if recent || path.parent() == Some(root) || path.parent().and_then(Path::parent) == Some(root) {
+                if !entry.file_type().map_or(true, |kind| kind.is_symlink()) {
                     pending.push(path);
                 }
-            } else if recent && path.to_string_lossy().ends_with(".jsonl.zst") {
+            } else if recent && is_rollout(&path) {
                 found.push((path, meta.len(), modified));
             }
         }
@@ -97,11 +106,19 @@ fn recent_files(root: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
     found
 }
 
+fn is_rollout(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+        name.starts_with("rollout-") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+    })
+}
+
 /// Everything decodable so far (the end of a file being written may be incomplete).
 fn decode_partial(path: &Path) -> String {
     let mut out = Vec::new();
-    if let Ok(file) = std::fs::File::open(path) {
-        if let Ok(mut decoder) = zstd::stream::read::Decoder::new(file) {
+    if let Ok(mut file) = std::fs::File::open(path) {
+        if path.extension().is_some_and(|ext| ext == "jsonl") {
+            let _ = file.read_to_end(&mut out);
+        } else if let Ok(mut decoder) = zstd::stream::read::Decoder::new(file) {
             let mut buf = [0u8; 64 * 1024];
             while let Ok(n) = decoder.read(&mut buf) {
                 if n == 0 {
@@ -184,4 +201,94 @@ fn step(session: &Session, line: &str) -> Option<serde_json::Value> {
     payload["project"] = session.project.clone().into();
     payload["model"] = session.model.clone().into();
     Some(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let unique = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+            let path = std::env::temp_dir().join(format!("boofer-codex-{}-{unique}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    const ROLLOUT: &str = concat!(
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"ide-session\",\"cwd\":\"E:/Dev/Boofer\",\"originator\":\"codex_vscode\"}}\n",
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n",
+        "{\"type\":\"turn_context\",\"payload\":{\"model\":\"test-model\"}}\n",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"exec_command\",\"arguments\":\"{}\"}}\n",
+    );
+
+    #[test]
+    fn plain_and_compressed_ide_rollouts_produce_the_same_events() {
+        let dir = Temp::new();
+        for (name, data) in [
+            ("rollout-ide.jsonl", ROLLOUT.as_bytes().to_vec()),
+            ("rollout-desktop.jsonl.zst", zstd::stream::encode_all(ROLLOUT.as_bytes(), 1).unwrap()),
+        ] {
+            let path = dir.0.join(name);
+            std::fs::write(&path, data).unwrap();
+            let text = decode_partial(&path);
+            assert_eq!(text, ROLLOUT);
+            let lines: Vec<_> = text.lines().collect();
+            assert_eq!(current_turn_start(&lines), 1);
+            let mut session = Session::default();
+            let mut events = Vec::new();
+            for line in lines {
+                remember(&mut session, line);
+                if let Some(event) = step(&session, line) { events.push(event); }
+            }
+            assert_eq!(events[0]["kind"], "start");
+            assert_eq!(events[1]["kind"], "tool");
+            assert_eq!(events[1]["session_id"], "ide-session");
+            assert_eq!(events[1]["project"], "Boofer");
+            assert_eq!(events[1]["model"], "test-model");
+        }
+        assert_eq!(recent_files(&dir.0).len(), 2);
+    }
+
+    #[test]
+    fn resumed_rollout_is_found_in_an_old_date_folder() {
+        let dir = Temp::new();
+        let day = dir.0.join("2025/01/01");
+        std::fs::create_dir_all(&day).unwrap();
+        let path = day.join("rollout-resumed.jsonl");
+        std::fs::write(&path, ROLLOUT).unwrap();
+        std::fs::write(day.join("rollout-inactive.jsonl"), ROLLOUT).unwrap();
+        std::fs::write(day.join("unrelated.jsonl"), ROLLOUT).unwrap();
+        // Simulate resuming later without changing any ancestor directory's timestamp.
+        let later = SystemTime::now() + ACTIVE * 2;
+        std::fs::File::options().write(true).open(&path).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(later)).unwrap();
+        let files = recent_files_at(&dir.0, later);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, path);
+    }
+
+    #[test]
+    fn missing_folder_can_be_discovered_after_startup() {
+        let dir = Temp::new();
+        let root = dir.0.join("sessions");
+        assert!(recent_files(&root).is_empty());
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("rollout-new.jsonl"), ROLLOUT).unwrap();
+        assert_eq!(recent_files(&root).len(), 1);
+    }
+
+    #[test]
+    fn completed_turns_are_not_replayed_and_partial_events_are_ignored() {
+        let text = format!("{ROLLOUT}{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\"}}}}\n");
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(current_turn_start(&lines), lines.len());
+        assert!(step(&Session::default(), "{\"type\":").is_none());
+        assert!(!is_rollout(Path::new("settings.jsonl")));
+    }
 }
