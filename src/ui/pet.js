@@ -97,8 +97,9 @@ export function createPet({ app, mascot, mascotEl, closeBtn, fx, targets, isTaur
       const dx = cursor.x - 60;
       const dy = cursor.y - 60;
       const distance = Math.max(34, Math.hypot(dx, dy));
-      mascotEl.style.setProperty("--look-x", `${(6 * dx / distance).toFixed(2)}px`);
-      mascotEl.style.setProperty("--look-y", `${(5 * dy / distance).toFixed(2)}px`);
+      // Up to 4 x 4.5 SVG units: the pupil reaches the edge of the eye without leaving it.
+      mascotEl.style.setProperty("--look-x", `${(4 * dx / distance).toFixed(2)}px`);
+      mascotEl.style.setProperty("--look-y", `${(4.5 * dy / distance).toFixed(2)}px`);
     }
 
     mascotEl.classList.toggle("moving", moving);

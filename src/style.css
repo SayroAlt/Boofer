@@ -500,11 +500,16 @@ html.stream body {
   transition: opacity 0.15s;
 }
 
-/* Move each eye and its catchlight together so the gaze stays readable at desktop size. */
+/* Gaze, from the cursor position (ui/pet.js): the eyes stay put, only the pupil
+   (the catchlight) moves toward the cursor. */
 .eyes-open {
-  translate: var(--look-x, 0px) var(--look-y, 0px);
-  transition: translate 65ms linear, opacity 0.15s;
+  transition: opacity 0.15s;
   animation: blink 4.6s infinite;
+}
+
+.eyes-open .shine {
+  translate: var(--look-x, 0px) var(--look-y, 0px);
+  transition: translate 65ms linear;
 }
 
 [data-state="idle"] .mouth-smile,

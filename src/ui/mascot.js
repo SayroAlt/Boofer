@@ -41,6 +41,11 @@ const svg = (gradientId) => `
       <stop offset="100%" class="stop-bottom" />
     </radialGradient>
     <clipPath id="${gradientId}-clip"><path d="${BODY}" /></clipPath>
+    <!-- The pupils move inside the eyes, never past their edge. -->
+    <clipPath id="${gradientId}-eyes">
+      <ellipse cx="44" cy="60" rx="8.3" ry="11" />
+      <ellipse cx="76" cy="60" rx="8.3" ry="11" />
+    </clipPath>
   </defs>
 
   <ellipse class="shadow" cx="60" cy="134" rx="26" ry="4" />
@@ -109,8 +114,10 @@ const svg = (gradientId) => `
     <g class="eyes-open">
       <ellipse cx="44" cy="60" rx="8.3" ry="11" />
       <ellipse cx="76" cy="60" rx="8.3" ry="11" />
-      <circle class="shine" cx="46" cy="55" r="3.1" />
-      <circle class="shine" cx="78" cy="55" r="3.1" />
+      <g clip-path="url(#${gradientId}-eyes)">
+        <circle class="shine" cx="46" cy="55" r="3.1" />
+        <circle class="shine" cx="78" cy="55" r="3.1" />
+      </g>
     </g>
     <g class="eyes-happy">
       <path d="M41 64 Q47 55 53 64" />
