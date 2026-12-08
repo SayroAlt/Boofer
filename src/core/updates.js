@@ -29,7 +29,7 @@ const RUNS = "https://api.github.com/repos/SayroAlt/Boofer/actions/workflows/rel
  */
 export async function buildInProgress(mine) {
   const res = await fetch(RUNS, { headers: { Accept: "application/vnd.github+json" } });
-  // The code repository is private: without a login GitHub answers 404, so no build is shown.
+  // A private repository answers 404 without a login: no build is shown.
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GitHub ${res.status}`);
   const { workflow_runs: runs = [] } = await res.json();

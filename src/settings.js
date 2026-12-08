@@ -500,8 +500,7 @@ function renderLevel() {
 renderLevel();
 
 // GitHub links open in the browser; a newer release shows up next to the version.
-// The code is private: only the releases repository is public.
-const REPO = "https://github.com/SayroAlt/Boofer-releases";
+const REPO = "https://github.com/SayroAlt/Boofer";
 const openUrl = (url) => (isTauri ? call("open_url", { url }) : window.open(url, "_blank"));
 $("repo-link").addEventListener("click", () => openUrl(REPO));
 // Version and updates: "Check" looks, then the same button installs (over this version).
@@ -574,7 +573,7 @@ system.then(({ os, installsUpdates }) => {
 
 // The commit this copy was built from (GitHub builds only), next to the version: a link to it.
 let buildCommit = null;
-$("build-link").addEventListener("click", () => buildCommit && openUrl(`${REPO}/releases/latest`));
+$("build-link").addEventListener("click", () => buildCommit && openUrl(`${REPO}/commit/${buildCommit}`));
 
 // What an update brings: the commits between this build and the update's, from GitHub.
 async function showNewCommits(theirs) {
@@ -614,7 +613,7 @@ async function showNewCommits(theirs) {
 let watchedBuild = null;
 let buildTimer = null;
 let buildPoll = 0;
-$("build-title").addEventListener("click", () => watchedBuild && openUrl(`${REPO}/releases`));
+$("build-title").addEventListener("click", () => watchedBuild && openUrl(`${REPO}/commit/${watchedBuild.sha}`));
 
 async function watchBuild() {
   if (!isTauri || !buildCommit) return;

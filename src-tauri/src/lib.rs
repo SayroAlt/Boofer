@@ -344,10 +344,11 @@ fn focus_window(hwnd: usize) -> bool {
     pet::os::focus_window(hwnd)
 }
 
-/// Opens a page of the public releases repository in the browser (only those).
+/// Opens a page of the project on GitHub in the browser (only those).
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/SayroAlt/Boofer-releases") {
+    const REPO: &str = "https://github.com/SayroAlt/Boofer";
+    if url != REPO && !url.starts_with(&format!("{REPO}/")) {
         return Err("link not allowed".into());
     }
     open_target(&url)

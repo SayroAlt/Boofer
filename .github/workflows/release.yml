@@ -13,13 +13,6 @@ on:
     paths-ignore: ["**.md", "website/**", "examples/**"]
   workflow_dispatch:
 
-# The code (this repository) is private. The installers, latest.json, the README and the changelog
-# are published in a public repository: people download and update without seeing the code.
-# RELEASES_TOKEN: a fine-grained token with "Contents: read and write" on that repository only.
-# GH_REPO points every `gh release` command at it.
-env:
-  GH_REPO: SayroAlt/Boofer-releases
-
 permissions:
   contents: write
 
@@ -56,28 +49,6 @@ jobs:
 
       - run: npm ci
 
-      # The public repository only holds a README, the icon and CHANGELOG.md: refreshed here, before
-      # the release, so its main branch (the tag of a new version) is the latest one.
-      - name: Refresh the public releases repository
-        shell: bash
-        env:
-          TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: |
-          node scripts/changelog.mjs
-          public="$RUNNER_TEMP/public"
-          git clone --depth 1 "https://x-access-token:$TOKEN@github.com/$GH_REPO.git" "$public"
-          mkdir -p "$public/assets"
-          cp .github/releases-repo/README.md "$public/README.md"
-          cp CHANGELOG.md "$public/CHANGELOG.md"
-          cp assets/icon.png "$public/assets/icon.png"
-          cd "$public"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "README and changelog for ${GITHUB_SHA::7}"
-            git push -q origin HEAD:main
-          fi
-
       # "What's new" of this version, from the commits since the last release (scripts/changelog.mjs).
       - name: Release notes
         id: notes
@@ -92,15 +63,11 @@ jobs:
       - name: Build and publish the installers
         uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the update files: installed copies only accept updates signed with this key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
-          # Published in the public repository: the code repository is private.
-          owner: SayroAlt
-          repo: Boofer-releases
-          releaseCommitish: main
           tagName: v__VERSION__
           releaseName: "Boofer v__VERSION__"
           # Also the "notes" of latest.json, shown in the app before an update.
@@ -108,7 +75,7 @@ jobs:
             ## ✨ What's new
             ${{ steps.notes.outputs.body }}
 
-            Full history: [CHANGELOG.md](https://github.com/SayroAlt/Boofer-releases/blob/main/CHANGELOG.md), or Settings → What's new in the app.
+            Full history: [CHANGELOG.md](https://github.com/SayroAlt/Boofer/blob/main/CHANGELOG.md), or Settings → What's new in the app.
 
             ---
             **Windows 10 / 11**, pick one:
@@ -127,7 +94,7 @@ jobs:
       - name: Add the portable exe to the release
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           cp src-tauri/target/release/boofer.exe Boofer.exe
@@ -138,7 +105,7 @@ jobs:
       - name: Mark latest.json with this build
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           gh release download "v$version" -p latest.json -O latest.json --clobber
@@ -154,17 +121,6 @@ jobs:
             fs.writeFileSync("latest.json", JSON.stringify(json, null, 2));
           '
           gh release upload "v$version" latest.json --clobber
-
-      # The release and its tag are in the public repository now, but scripts/changelog.mjs splits
-      # the versions with the vX.Y.Z tags of this one: tag the first build of each version here.
-      - name: Tag this version in the code repository
-        shell: bash
-        run: |
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if ! git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-            git tag "v$version" "$GITHUB_SHA"
-            git push origin "v$version"
-          fi
 
   linux:
     needs: windows
@@ -190,7 +146,7 @@ jobs:
       - name: Keep what Windows wrote in latest.json
         id: windows_json
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           gh release download "v$version" -p latest.json -O "$RUNNER_TEMP/latest.json" --clobber
@@ -229,15 +185,11 @@ jobs:
       - name: Build and publish the AppImage and the .deb
         uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the update files: installed copies only accept updates signed with this key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
-          # Published in the public repository: the code repository is private.
-          owner: SayroAlt
-          repo: Boofer-releases
-          releaseCommitish: main
           tagName: v__VERSION__
           releaseName: "Boofer v__VERSION__"
           releaseBody: ${{ steps.windows_json.outputs.notes }}
@@ -251,7 +203,7 @@ jobs:
       - name: Put latest.json back if the Windows entry is gone
         if: always() && steps.windows_json.outcome == 'success'
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           mkdir -p "$RUNNER_TEMP/now"
@@ -266,7 +218,7 @@ jobs:
       - name: Add Linux to the text of the release
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           gh release view "v$version" --json body --jq .body > body.md
@@ -281,22 +233,3 @@ jobs:
           BOOFER_LINUX_END
             gh release edit "v$version" --notes-file body.md
           fi
-
-  # Transition, while this repository is still public: copies installed before the move look for
-  # latest.json in this repository's latest release. Giving them the new one (whose files are in the
-  # public repository) moves them to a build that looks there. Once this repository is private,
-  # this job finds nothing and fails quietly: it can then be deleted.
-  move-installed-copies:
-    needs: [windows, linux]
-    if: always() && needs.windows.result == 'success'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - name: Copy latest.json into this repository's latest release
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          CODE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release download --pattern latest.json --output latest.json --clobber
-          old=$(GH_TOKEN="$CODE_TOKEN" gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          GH_TOKEN="$CODE_TOKEN" gh release upload "$old" latest.json --repo "$GITHUB_REPOSITORY" --clobber
