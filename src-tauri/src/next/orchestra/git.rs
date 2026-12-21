@@ -10,7 +10,8 @@ pub type Snapshot = HashMap<String, (u64, u128)>;
 
 fn git(project: &str) -> Command {
     let mut cmd = Command::new("git");
-    cmd.args(["-C", project]);
+    // A repository's own config must not run a program on `git status` (core.fsmonitor).
+    cmd.args(["-c", "core.fsmonitor=false", "-C", project]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -62,7 +62,9 @@ pub fn home_dir() -> Option<PathBuf> {
 /// through `cmd /C`, where `&`, `|`, `^`, `%` or quotes would be read by cmd itself: only
 /// plain identifiers (models, session ids) go on the command line, the prompt goes to stdin.
 pub fn safe_arg<'a>(field: &str, value: &'a str) -> NextResult<&'a str> {
+    // A value starting with "-" would be read as another flag (--dangerously-…).
     let ok = !value.is_empty()
+        && !value.starts_with('-')
         && value.len() <= 200
         && value.chars().all(|c| c.is_ascii_alphanumeric() || "-._:/@[]".contains(c));
     if ok {
@@ -138,7 +140,7 @@ mod tests {
         assert!(safe_arg("model", "claude-sonnet-5-5").is_ok());
         assert!(safe_arg("model", "gpt-6/luna:latest").is_ok());
         assert!(safe_arg("session", "b664171c-978e-4eec-87f1-aa29436e3aeb").is_ok());
-        for bad in ["", "a b", "x&calc", "x|y", "\"q\"", "%PATH%", "a^b"] {
+        for bad in ["", "--dangerously-bypass-approvals-and-sandbox", "-m", "a b", "x&calc", "x|y", "\"q\"", "%PATH%", "a^b"] {
             assert!(safe_arg("model", bad).is_err(), "{bad}");
         }
     }

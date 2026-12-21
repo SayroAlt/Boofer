@@ -1,4 +1,4 @@
-# Boofer Next — integration contract (v1.0.0)
+# Boofer Next — integration contract (v1.0.1)
 
 The shared reference between the backend (`src-tauri/`, owner: Claude) and the
 frontend (`src/`, HTML pages, styles, owner: Gemini). It covers three features:
@@ -60,7 +60,7 @@ feature that is not listed instead of showing an error.
 
 ```json ContractInfo
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "features": ["enhance", "enhanceAi", "orchestra", "workspace", "import", "approvals", "export", "search"]
 }
 ```
@@ -1087,8 +1087,9 @@ interface BooferError {
   or deleted.
 - API keys given through `connector_configure` are stored in
   `<app config>/next-secrets.json` (owner-only permissions on Linux/macOS) and never
-  returned to the frontend. Environment variables `ANTHROPIC_API_KEY` /
-  `OPENAI_API_KEY` are used when no key is stored.
+  returned to the frontend. When no key is stored, `ANTHROPIC_API_KEY` is used for the
+  Anthropic API, and `OPENAI_API_KEY` only when the OpenAI-compatible base URL is
+  `https://api.openai.com/…`: an environment key is never sent to another server.
 - Boofer never reads browser cookies, browser storage or any credential of another
   application. External conversations are links only.
 
@@ -1115,3 +1116,4 @@ for the integration and belong to the frontend or the integrator:
 ## 10. Change log
 
 - **1.0.0** — first version.
+- **1.0.1** — § 8: `OPENAI_API_KEY` from the environment goes to api.openai.com only (security fix). No change to commands, events or types.

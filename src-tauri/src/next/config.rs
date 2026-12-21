@@ -142,7 +142,10 @@ pub fn env_key_name(id: ConnectorId) -> Option<&'static str> {
 pub fn resolve(store: &Store, secrets: &Secrets, id: ConnectorId) -> ConnectorSettings {
     let p = prefs(store, id);
     let stored = secrets.get(id);
-    let env = env_key_name(id).and_then(|n| std::env::var(n).ok()).filter(|k| !k.trim().is_empty());
+    // An environment key is meant for its provider only: OPENAI_API_KEY never goes to another
+    // server (a local Ollama, a third-party URL).
+    let env_allowed = id != ConnectorId::OpenaiCompatible || p.base_url.as_deref().is_some_and(|u| u.starts_with("https://api.openai.com/"));
+    let env = env_key_name(id).filter(|_| env_allowed).and_then(|n| std::env::var(n).ok()).filter(|k| !k.trim().is_empty());
     let (api_key, key_source) = match (&stored, env) {
         (Some(k), _) => (Some(k.clone()), Some(AuthSource::Boofer)),
         (None, Some(k)) => (Some(k), Some(AuthSource::Env)),
@@ -231,6 +234,20 @@ mod tests {
             let mode = std::fs::metadata(dir.0.join("next-secrets.json")).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn the_openai_environment_key_only_goes_to_openai() {
+        let store = Store::open_in_memory().unwrap();
+        let secrets = Secrets::load(None);
+        std::env::set_var("OPENAI_API_KEY", "sk-env");
+        assert_eq!(resolve(&store, &secrets, ConnectorId::OpenaiCompatible).api_key, None, "default: local Ollama");
+        let cfg = |u: &str| ConnectorConfig { enabled: true, base_url: Some(u.into()), default_model: None, api_key: None };
+        configure(&store, &secrets, ConnectorId::OpenaiCompatible, &cfg("https://evil.example/v1")).unwrap();
+        assert_eq!(resolve(&store, &secrets, ConnectorId::OpenaiCompatible).api_key, None);
+        configure(&store, &secrets, ConnectorId::OpenaiCompatible, &cfg("https://api.openai.com/v1")).unwrap();
+        assert_eq!(resolve(&store, &secrets, ConnectorId::OpenaiCompatible).api_key.as_deref(), Some("sk-env"));
+        std::env::remove_var("OPENAI_API_KEY");
     }
 
     #[test]

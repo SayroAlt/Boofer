@@ -18,6 +18,9 @@ pub fn cli_command(program: &str) -> Command {
         use std::os::windows::process::CommandExt;
         let mut cmd = Command::new("cmd");
         cmd.args(["/D", "/C", program]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // cmd looks in the current folder before PATH: a claude.cmd in the project would run
+        // instead of the real CLI. This variable turns that search off.
+        cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
         cmd
     }
     #[cfg(not(windows))]
@@ -193,6 +196,21 @@ mod tests {
         let err = run_lines(cmd, None, Duration::from_secs(60), &cancel, &mut |_| token.cancel()).err().unwrap();
         assert_eq!(err.code, ErrorCode::Cancelled);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A repository cannot replace the agent's CLI by holding a file of the same name.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_in_the_project_folder_is_not_run() {
+        // Claude Code's own shells set this variable: the test must not rely on inheriting it.
+        std::env::remove_var("NoDefaultCurrentDirectoryInExePath");
+        let dir = crate::settings::tests::TempDir::new("next-hijack");
+        std::fs::write(dir.0.join("boofer-probe-cli.cmd"), "@echo hijacked\r\n").unwrap();
+        let mut cmd = cli_command("boofer-probe-cli");
+        cmd.current_dir(&dir.0);
+        let mut out = String::new();
+        let _ = run_lines(cmd, None, Duration::from_secs(20), &CancelToken::default(), &mut |l| out.push_str(l));
+        assert!(!out.contains("hijacked"), "the project's own .cmd ran");
     }
 
     #[test]

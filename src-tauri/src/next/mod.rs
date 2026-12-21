@@ -20,7 +20,7 @@ pub mod workspace;
 use std::sync::Arc;
 use tauri::Manager;
 
-pub const CONTRACT_VERSION: &str = "1.0.0";
+pub const CONTRACT_VERSION: &str = "1.0.1";
 
 /// Opens the database (marking what Boofer's last exit interrupted) and detects the connectors
 /// in the background.
