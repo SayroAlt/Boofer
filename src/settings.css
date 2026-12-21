@@ -1,5 +1,6 @@
 @reference "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@import "./workspace.css";
 
 /* Command center: the logo's purple night and soft, luminous glass. */
 .command-layout { max-width: 1100px; }

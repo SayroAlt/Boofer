@@ -1,26 +1,26 @@
 import { AgentAdapter } from "./base-adapter.js";
 import { duration } from "../core/format.js";
 import { State } from "../core/states.js";
+import {
+  beginToolAction,
+  createTurnTelemetry,
+  finishToolAction,
+  recordModifiedFile,
+  summarizeTelemetry,
+} from "../core/telemetry.js";
 
-/** Actions after which the estimated progress reaches ~63% (when Claude keeps no todo list). */
-const STEP_SCALE = 15;
-/** Same, for one task of Claude's todo list. */
-const TASK_SCALE = 6;
-const MAX_ESTIMATE = 0.9;
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
 /**
- * Claude Code → hooks (see hooks/claude-code-settings.example.json) send their
- * JSON input to POST /event/claude-code. One session per `session_id`.
+ * Claude Code adapter (receives hook events at POST /event/claude-code).
  *
- * Progress, when Claude keeps a todo list (TodoWrite): total = (completed tasks
- * + estimated progress of the current task) / tasks; the current task's progress
- * is estimated from the actions since it started. Without a list: an estimate
- * from the number of actions this turn.
- *
- * Compaction: PreCompact → "compacting" until SessionStart (source "compact"),
- * or until tools run again.
- * A /compact typed by the user ends as "done"; an automatic one mid-task goes back to work.
+ * Strict truthfulness policy:
+ * - Real progress is reported ONLY when Claude exposes an explicit TodoWrite
+ *   plan (`completed / total`).
+ * - Without a todo plan, `progress` is `null` (`progressKind: "indeterminate"`)
+ *   so Boofer never displays an artificial percentage.
+ * - Captures real per-tool latencies (PreToolUse → PostToolUse), modified files,
+ *   full current action details, and remaining steps.
  */
 export class ClaudeCodeAdapter extends AgentAdapter {
   source = "claude-code";
@@ -32,54 +32,67 @@ export class ClaudeCodeAdapter extends AgentAdapter {
   normalize(p) {
     const id = p?.session_id;
     const project = basename(p?.cwd);
-    // Boofer's own prompt compression (settings → ✂️ Tokens) runs Claude there.
     if (!id || project === "booffer-compress") return null;
     const out = (turn, rest) => ({ id, project, details: this.#details(turn), ...rest });
 
     switch (p.hook_event_name) {
       case "UserPromptSubmit": {
         const turn = this.#newTurn(id, p.prompt);
-        return out(turn, { state: State.THINKING, label: turn.label, progress: turn.progress });
+        return out(turn, { state: State.THINKING, label: turn.label, progress: null });
       }
       case "PreToolUse": {
         const turn = this.#turn(id);
-        turn.compact = null; // an automatic compaction is over once tools run again
+        turn.compact = null;
         turn.steps++;
+        const now = Date.now();
         if (p.tool_name === "TodoWrite" && Array.isArray(p.tool_input?.todos)) {
           turn.todos = p.tool_input.todos;
-          this.#trackTask(turn);
+          this.#trackTask(turn, now);
         }
-        const file = p.tool_input?.file_path ?? p.tool_input?.notebook_path;
-        if (EDIT_TOOLS.has(p.tool_name) && file) turn.files.add(file);
-        turn.label = this.#describe(p.tool_name, p.tool_input ?? {}, turn);
-        return out(turn, { state: State.TOOL, label: turn.label, progress: this.#progress(turn) });
+        const file = p.tool_input?.file_path ?? p.tool_input?.notebook_path ?? "";
+        if (EDIT_TOOLS.has(p.tool_name) && file) {
+          turn.files.add(file);
+          recordModifiedFile(turn.telemetry, file, p.tool_name === "Write" ? "write" : "edit", now);
+        }
+        const desc = this.#describe(p.tool_name, p.tool_input ?? {}, turn);
+        turn.label = desc.label;
+        turn.actionDetail = desc.detail;
+        beginToolAction(turn.telemetry, {
+          tool: p.tool_name || "Tool",
+          label: desc.label,
+          detail: desc.detail,
+          file,
+          now,
+        });
+        return out(turn, { state: State.TOOL, label: turn.label, progress: this.#realProgress(turn) });
       }
       case "PostToolUse": {
         const turn = this.#turn(id);
-        return out(turn, { state: State.THINKING, label: turn.label, progress: this.#progress(turn) });
+        finishToolAction(turn.telemetry, { status: "done", now: Date.now() });
+        return out(turn, { state: State.THINKING, label: turn.label, progress: this.#realProgress(turn) });
       }
       case "PostToolUseFailure": {
         const turn = this.#turn(id);
         turn.errors++;
-        return out(turn, { state: State.THINKING, label: `Failed: ${turn.label}`, progress: this.#progress(turn) });
+        const failLabel = `Failed: ${turn.label}`;
+        finishToolAction(turn.telemetry, { status: "error", errorLabel: failLabel, now: Date.now() });
+        return out(turn, { state: State.THINKING, label: failLabel, progress: this.#realProgress(turn) });
       }
       case "SubagentStart":
       case "SubagentStop": {
         const turn = this.#turn(id);
         turn.subagents = Math.max(0, turn.subagents + (p.hook_event_name === "SubagentStart" ? 1 : -1));
-        return out(turn, { state: State.THINKING, label: turn.label, progress: this.#progress(turn) });
+        return out(turn, { state: State.THINKING, label: turn.label, progress: this.#realProgress(turn) });
       }
       case "Notification": {
-        // "Waiting for your input" arrives a minute after Stop: not worth a ping.
         if (p.notification_type === "idle_prompt" || /waiting for your input/i.test(p.message ?? "")) return null;
-        return out(this.#turn(id), { state: State.ATTENTION, label: "Needs you!" });
+        return out(this.#turn(id), { state: State.ATTENTION, label: p.message ? cleanLine(p.message, 120) : "Needs your attention" });
       }
       case "PreCompact": {
         const turn = this.#turn(id);
-        // /compact typed by the user (it may come with its own UserPromptSubmit): never mid-task.
         if (p.trigger !== "auto") turn.compactOnly = true;
         turn.compact = { startedAt: Date.now(), trigger: p.trigger === "auto" ? "auto" : "manual" };
-        return out(turn, { state: State.COMPACTING, label: "Compacting the context…", progress: turn.progress });
+        return out(turn, { state: State.COMPACTING, label: "Compacting the context…", progress: this.#realProgress(turn) });
       }
       case "SessionStart": {
         const turn = this.#turns.get(id);
@@ -91,10 +104,11 @@ export class ClaudeCodeAdapter extends AgentAdapter {
           return out(turn, { state: State.DONE, headline: "Context compacted!", label: `Compacted in ${took}` });
         }
         turn.label = `Context compacted in ${took}, resuming…`;
-        return out(turn, { state: State.THINKING, label: turn.label, progress: this.#progress(turn) });
+        return out(turn, { state: State.THINKING, label: turn.label, progress: this.#realProgress(turn) });
       }
       case "Stop": {
         const turn = this.#turn(id);
+        finishToolAction(turn.telemetry, { status: "done", now: Date.now() });
         this.#turns.delete(id);
         return out(turn, {
           state: State.DONE,
@@ -111,42 +125,60 @@ export class ClaudeCodeAdapter extends AgentAdapter {
   }
 
   #newTurn(id, prompt) {
+    const now = Date.now();
     const turn = {
-      startedAt: Date.now(),
-      prompt: prompt ? truncate(prompt, 80) : "",
+      startedAt: now,
+      prompt: prompt ? cleanLine(prompt, 240) : "",
       steps: 0,
       todos: null,
       files: new Set(),
       errors: 0,
       subagents: 0,
-      progress: 0.03,
       label: "Thinking…",
-      task: null, // { key, startSteps, startedAt } of the in-progress todo
+      actionDetail: "",
+      task: null, // { key, startedAt }
+      completedStepDurations: [], // real durations (ms) of completed todo items
+      telemetry: createTurnTelemetry(now),
     };
     this.#turns.set(id, turn);
     return turn;
   }
 
-  // A turn may already be running when Boofer starts: create it lazily.
   #turn(id) {
     return this.#turns.get(id) ?? this.#newTurn(id, "");
   }
 
-  #trackTask(turn) {
+  #trackTask(turn, now) {
     const current = turn.todos.find((t) => t.status === "in_progress");
     const key = current ? (current.content ?? current.activeForm) : null;
-    if (key !== turn.task?.key) turn.task = key ? { key, startSteps: turn.steps, startedAt: Date.now() } : null;
+    if (key !== turn.task?.key) {
+      if (turn.task?.startedAt) {
+        const prevTodo = turn.todos.find((t) => (t.content ?? t.activeForm) === turn.task.key);
+        if (prevTodo?.status === "completed") {
+          turn.completedStepDurations.push(Math.max(500, now - turn.task.startedAt));
+        }
+      }
+      turn.task = key ? { key, startedAt: now } : null;
+    }
   }
 
-  #taskProgress(turn) {
-    if (!turn.task) return 0;
-    return Math.min(0.95, 1 - Math.exp(-(turn.steps - turn.task.startSteps) / TASK_SCALE));
+  #realProgress(turn) {
+    if (!turn.todos?.length) return null;
+    const done = turn.todos.filter((t) => t.status === "completed").length;
+    return Math.min(0.99, done / turn.todos.length);
   }
 
   #details(turn) {
     const todos = turn.todos ?? [];
     const done = todos.filter((t) => t.status === "completed").length;
     const current = todos.find((t) => t.status === "in_progress");
+    const stepsList = todos.map((t) => ({
+      title: cleanLine(t.activeForm ?? t.content ?? "Step", 140),
+      status: t.status === "completed" ? "done" : t.status === "in_progress" ? "in_progress" : "pending",
+    }));
+    const remainingSteps = stepsList.filter((s) => s.status !== "done").map((s) => s.title);
+    const telem = summarizeTelemetry(turn.telemetry);
+
     return {
       prompt: turn.prompt,
       startedAt: turn.startedAt,
@@ -156,62 +188,68 @@ export class ClaudeCodeAdapter extends AgentAdapter {
       files: turn.files.size,
       errors: turn.errors,
       subagents: turn.subagents,
+      actionDetail: turn.actionDetail || "",
+      progressKind: todos.length ? "exact" : "indeterminate",
+      stepDurationsMs: [...turn.completedStepDurations],
+      stepsList,
+      remainingSteps,
       step: todos.length
         ? {
             index: Math.min(done + 1, todos.length),
+            done,
             count: todos.length,
-            name: current ? truncate(current.activeForm ?? current.content, 60) : "",
-            progress: this.#taskProgress(turn),
+            name: current ? cleanLine(current.activeForm ?? current.content, 120) : "",
+            progress: null, // intra-step progress is never fabricated
             startedAt: turn.task?.startedAt ?? null,
           }
         : null,
+      ...telem,
     };
   }
 
-  #progress(turn) {
-    let value;
-    if (turn.todos?.length) {
-      const done = turn.todos.filter((t) => t.status === "completed").length;
-      value = (done + this.#taskProgress(turn)) / turn.todos.length;
-    } else {
-      value = MAX_ESTIMATE * (1 - Math.exp(-turn.steps / STEP_SCALE));
-    }
-    // Never go backwards within a turn, never claim 100% before Stop.
-    turn.progress = Math.min(0.97, Math.max(turn.progress, value));
-    return turn.progress;
-  }
-
   #describe(tool, input, turn) {
-    const file = basename(input.file_path ?? input.notebook_path);
+    const rawPath = input.file_path ?? input.notebook_path ?? "";
+    const file = basename(rawPath);
     switch (tool) {
       case "Edit":
       case "MultiEdit":
       case "NotebookEdit":
-        return `Editing ${file}`;
+        return { label: `Editing ${file || "file"}`, detail: rawPath };
       case "Write":
-        return `Writing ${file}`;
+        return { label: `Writing ${file || "file"}`, detail: rawPath };
       case "Read":
-        return `Reading ${file}`;
+        return { label: `Reading ${file || "file"}`, detail: rawPath };
       case "Bash":
-      case "PowerShell":
-        return input.description ? truncate(input.description) : `Running: ${truncate(input.command ?? "")}`;
+      case "PowerShell": {
+        const cmd = cleanLine(input.command ?? "", 140);
+        return {
+          label: input.description ? cleanLine(input.description, 100) : `Running: ${cmd || "command"}`,
+          detail: cmd,
+        };
+      }
       case "Grep":
       case "Glob":
-        return `Searching “${truncate(input.pattern ?? "", 24)}”`;
+        return {
+          label: `Searching “${cleanLine(input.pattern ?? "", 60)}”`,
+          detail: input.path ? `${input.pattern ?? ""} in ${input.path}` : (input.pattern ?? ""),
+        };
       case "WebSearch":
-        return `Searching: ${truncate(input.query ?? "", 30)}`;
+        return { label: `Searching: ${cleanLine(input.query ?? "", 80)}`, detail: input.query ?? "" };
       case "WebFetch":
-        return `Reading ${hostname(input.url)}`;
+        return { label: `Reading ${hostname(input.url)}`, detail: input.url ?? "" };
       case "Agent":
       case "Task":
-        return `Delegating: ${truncate(input.description ?? "subagent")}`;
+        return { label: `Delegating: ${cleanLine(input.description ?? "subagent", 90)}`, detail: input.description ?? "" };
       case "TodoWrite": {
         const current = turn.todos?.find((t) => t.status === "in_progress");
-        return current ? truncate(current.activeForm ?? current.content) : "Planning the tasks";
+        return {
+          label: current ? cleanLine(current.activeForm ?? current.content, 100) : "Updating task plan",
+          detail: `${turn.todos?.length ?? 0} planned steps`,
+        };
       }
       default:
-        if (tool?.startsWith("mcp__")) return `Using ${tool.split("__")[1]}`;
-        return tool ? `Using ${tool}` : "Working…";
+        if (tool?.startsWith("mcp__")) return { label: `Using ${tool.split("__")[1]}`, detail: tool };
+        return { label: tool ? `Using ${tool}` : "Working…", detail: "" };
     }
   }
 }
@@ -228,8 +266,7 @@ function hostname(url) {
   }
 }
 
-function truncate(text, max = 40) {
-  const line = String(text).split("\n")[0].trim();
+function cleanLine(text, max = 120) {
+  const line = String(text ?? "").replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
-

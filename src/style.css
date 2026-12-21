@@ -1752,3 +1752,61 @@ html.stream body {
 .anim-off-all .mascot svg {
   rotate: 0deg !important;
 }
+
+/* ---------- Upgraded Ghost Companion Execution Card (ui/bubble.js) ---------- */
+.bf-bubble-head {
+  cursor: pointer;
+}
+.bf-bubble-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: rgb(15 10 28 / 0.05);
+}
+[data-theme="dark"] .bf-bubble-stat {
+  background: rgb(255 255 255 / 0.05);
+}
+.bf-bubble-stat-k {
+  font-size: 8.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8b7da6;
+}
+.bf-bubble-stat-v {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #1f1633;
+}
+[data-theme="dark"] .bf-bubble-stat-v {
+  color: #f3effc;
+}
+.bf-bubble-drawer {
+  max-height: 148px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  color: #3a2e54;
+}
+[data-theme="dark"] .bf-bubble-drawer {
+  color: #ded6f2;
+}
+.bf-bubble-sec-k {
+  font-size: 8.5px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8b7da6;
+  margin-bottom: 2px;
+}
+.bf-bubble-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.5px;
+  line-height: 1.35;
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: rgb(150 62 255 / 0.1);
+  overflow-wrap: anywhere;
+}

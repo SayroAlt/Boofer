@@ -7,7 +7,7 @@ import { gainXp, levelFor, loadXp } from "./core/level.js";
 import { compact, describeModel, localDay, summarize } from "./core/models.js";
 import { dailyBudgets, limitsFromPercent } from "./core/budget.js";
 import { recordWebAnswer, withWebUsage } from "./core/web-usage.js";
-import { approx, clockTime, duration } from "./core/format.js";
+import { approx, clockTime, duration, formatEta } from "./core/format.js";
 import { estimateTokens, repromptForAI } from "./core/compress.js";
 import { EtaEstimator } from "./core/eta.js";
 import { ACTIVE_STATES, State } from "./core/states.js";
@@ -52,7 +52,11 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
   const mascotEl = document.getElementById("mascot");
   const mascot = createMascot(mascotEl);
   const eta = new EtaEstimator(); // shared by the bubble and the "🟢 Live" page
-  const bubble = createBubble(document.getElementById("bubble"), { eta });
+  const bubble = createBubble(document.getElementById("bubble"), {
+    eta,
+    onFocus: () => focusSession(selectedSession()),
+    onToggle: () => pet?.refresh(),
+  });
   const usageBar = createUsageBar(document.getElementById("usage-bar"), {
     isTauri,
     invoke,
@@ -98,7 +102,6 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
   let settingsLoaded = false;
   let pet = null; // eyes, pats and click-through (created last, see createPet below)
   const bubbleEl = document.getElementById("bubble");
-  bubbleEl.addEventListener("click", () => focusSession(selectedSession()));
 
   // Brings the session's window to the front: the browser window of an AI chat (found by
   // web.rs, its id is "w<window>"), or the editor whose title shows the project.
@@ -209,10 +212,10 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     const parts = [settings.dnd ? "Boofer 🌙" : "Boofer"];
     if (asking()) parts.push(guard.isOpen() ? "\"Stop!\": a command is waiting for your answer" : "A request is waiting for your answer");
     else if (selected && state !== State.IDLE) {
-      const shown = eta.progress(selected);
-      const pct = typeof shown === "number" ? ` · ${Math.round(shown * 100)}%` : "";
-      const left = state === State.DONE ? null : eta.remaining(selected);
-      const rest = left == null ? "" : left < 5000 ? " · almost done" : ` · ${approx(left)} left`;
+      const prog = eta.progressInfo(selected);
+      const pct = prog.kind === "exact" && typeof prog.value === "number" ? ` · ${Math.round(prog.value * 100)}%` : "";
+      const est = state === State.DONE ? null : eta.estimate(selected);
+      const rest = !est || est.pointMs === null ? "" : ` · ${formatEta(est)}`;
       parts.push(`${selected.project || selected.agent}: ${selected.label}${pct}${rest}`);
     } else parts.push("nothing running");
     const busy = sessions.filter((s) => s.state !== State.IDLE).length;
@@ -415,12 +418,14 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     }
   }
 
-  /** Every session, for the "🟢 Live" page of the settings window. */
+  /** Every session, for the "Live" and Workspace pages of the desktop window. */
   function liveSnapshot() {
     const now = Date.now();
     return sessions.map((s) => {
       const d = s.details ?? {};
       const active = s.state !== State.IDLE && s.state !== State.DONE;
+      const progressInfo = eta.progressInfo(s);
+      const etaEstimate = active ? eta.estimate(s, now) : null;
       return {
         key: s.key,
         agent: s.agent,
@@ -428,13 +433,25 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
         project: s.project,
         state: s.state,
         label: s.label,
+        actionDetail: d.actionDetail ?? "",
         model: d.model ? describeModel(d.model).name : null,
         prompt: d.prompt ?? null,
         elapsedMs: active && d.startedAt ? now - d.startedAt : 0,
-        etaMs: active ? eta.remaining(s) : null,
+        etaMs: etaEstimate?.pointMs ?? null,
+        eta: etaEstimate,
         steps: d.steps ?? 0,
         files: d.files ?? 0,
-        progress: active ? eta.progress(s) : s.progress,
+        errors: d.errors ?? 0,
+        progress: progressInfo.value,
+        progressInfo,
+        activeTool: d.activeTool ?? null,
+        modifiedFiles: d.modifiedFiles ?? [],
+        tools: d.tools ?? [],
+        avgToolMs: d.avgToolMs ?? null,
+        tokensPerSec: d.tokensPerSec ?? null,
+        actionHistory: d.actionHistory ?? [],
+        stepsList: d.stepsList ?? [],
+        remainingSteps: d.remainingSteps ?? [],
         context: contexts.get(s.key) ?? null,
         disk: disks.get(s.key) ?? null,
         cost: d.startedAt ? describeCost(tokensSoFar(s), d.model ?? contexts.get(s.key)?.model, dailyLimits()) : null,
@@ -447,23 +464,51 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
   async function runDemo(project = "demo", delay = 0, source = "generic", model = null) {
     const id = `demo-${project}-${Date.now()}`;
     const startedAt = Date.now();
-    const details = (steps, files) => ({
-      prompt: "Add a dark mode to the app", startedAt, steps, files, ...(model ? { model } : {}),
-      step: { index: Math.min(3, 1 + Math.floor(steps / 3)), count: 3, name: "Writing the styles", progress: (steps % 3) / 3 + 0.15, startedAt },
+    const plan = ["Inspect existing CSS tokens", "Update execution card layout", "Verify tests and build"];
+    const details = (steps, files, stepDone = 0, activeFile = "") => ({
+      prompt: "Add a dark mode to the app",
+      startedAt,
+      steps,
+      files,
+      ...(model ? { model } : {}),
+      actionDetail: activeFile,
+      avgToolMs: 920,
+      modifiedFiles: Array.from({ length: files }, (_, k) => ({
+        path: `src/theme-${k + 1}.css`,
+        name: `theme-${k + 1}.css`,
+        action: "edit",
+        count: 1,
+        updatedAt: Date.now(),
+      })),
+      tools: [
+        { name: "Read", count: Math.min(2, steps), totalMs: 700, avgMs: 350, maxMs: 420, errors: 0 },
+        ...(files ? [{ name: "Edit", count: files, totalMs: files * 1100, avgMs: 1100, maxMs: 1400, errors: 0 }] : []),
+      ],
+      stepsList: plan.map((title, idx) => ({
+        title,
+        status: idx < stepDone ? "done" : idx === stepDone ? "in_progress" : "pending",
+      })),
+      remainingSteps: plan.slice(stepDone),
+      step: { index: Math.min(plan.length, stepDone + 1), done: stepDone, count: plan.length, name: plan[Math.min(plan.length - 1, stepDone)], progress: null, startedAt },
     });
     const step = (state, extra = {}) => ingest(source, { id, project, state, ...(model ? { model } : {}), ...extra });
     await new Promise((r) => setTimeout(r, delay));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    step(State.THINKING, { details: details(0, 0), progress: 0.03 });
+    step(State.THINKING, { details: details(0, 0, 0), progress: 0 });
     await wait(1800);
-    step(State.TOOL, { label: "Reading style.css", details: details(1, 0), progress: 0.1 });
+    step(State.TOOL, { label: "Reading style.css", details: details(1, 0, 0, "src/style.css"), progress: 0 });
     await wait(1500);
-    for (let i = 2; i <= 9; i++) {
-      step(State.TOOL, { label: `Editing theme-${i}.css`, details: details(i, i - 1), progress: i / 10 });
+    for (let i = 2; i <= 7; i++) {
+      const doneCount = i >= 6 ? 2 : i >= 4 ? 1 : 0;
+      step(State.TOOL, {
+        label: `Editing theme-${i - 1}.css`,
+        details: details(i, i - 1, doneCount, `src/theme-${i - 1}.css`),
+        progress: doneCount / plan.length,
+      });
       await wait(700);
     }
-    step(State.DONE, { headline: `${project} is done!`, label: "Done in 9 s", details: details(9, 8) });
+    step(State.DONE, { headline: `${project} is done!`, label: "Done in 8 s", details: details(7, 6, 3) });
   }
 
   // Fake Claude Code compaction: what the hooks send for a /compact.
@@ -709,12 +754,14 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
   const menu = createMenu(document.getElementById("menu"), [
     { heading: "Try it" },
     ...demoItems(["task", "sessions", "compact", "request", "guard", "trick"]),
-    { heading: "Agents" },
+    { heading: "Workspace" },
     ...appOnly([
-      { label: "◈ Overview", action: () => invoke("open_settings", { page: "overview" }) },
-      { label: "✦ Orchestrator", action: () => invoke("open_settings", { page: "orchestrator" }) },
-      { label: "🟢 Live agents", action: () => invoke("open_settings", { page: "live" }) },
-      { label: "📊 Model usage", action: () => invoke("open_settings", { page: "models" }) },
+      { label: "◈ Boofer Workspace", action: () => invoke("open_settings", { page: "overview" }) },
+      { label: "◎ Multi-AI Chat", action: () => invoke("open_settings", { page: "chat" }) },
+      { label: "✦ Boofer Enhance", action: () => invoke("open_settings", { page: "enhance" }) },
+      { label: "⬡ Boofer Orchestra", action: () => invoke("open_settings", { page: "orchestrator" }) },
+      { label: "● Live agents", action: () => invoke("open_settings", { page: "live" }) },
+      { label: "▤ Model usage", action: () => invoke("open_settings", { page: "models" }) },
     ]),
     { label: "📅 My day", action: () => daySummary() },
     { heading: "Tokens" },
@@ -754,7 +801,7 @@ if (!isTauri && !window.location.search.includes("pet=1")) {
     closeBtn: document.getElementById("close"),
     fx: document.getElementById("fx"),
     targets: () =>
-      [menu.isOpen() && menu.el, card.isOpen() && card.el, guard.isOpen() && guard.el, tabs.isOpen() && tabs.el, usageBar.el, bubbleEl.classList.contains("clickable") && bubbleEl].filter(Boolean),
+      [menu.isOpen() && menu.el, card.isOpen() && card.el, guard.isOpen() && guard.el, tabs.isOpen() && tabs.el, usageBar.el, !bubbleEl.classList.contains("hidden") && bubbleEl].filter(Boolean),
     isTauri,
     onClose: quit,
     onAttention: nextWaiting,

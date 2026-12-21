@@ -12,7 +12,7 @@ const WINDOWS = [
  * "✂️ Tokens" page of the settings window: compact earlier, concise answers,
  * and a prompt compressor (local and free, or rewritten by Claude Haiku).
  */
-export function createTokensView({ call, isTauri }) {
+export function createTokensView({ call, isTauri, onOpenEnhance } = {}) {
   const $ = (id) => document.getElementById(id);
   let savers = { compactWindow: null, concise: false, claudeCli: false };
 
@@ -84,6 +84,10 @@ export function createTokensView({ call, isTauri }) {
     else await navigator.clipboard?.writeText(output.value);
     $("prompt-copy").textContent = "✓ Copied";
     setTimeout(() => ($("prompt-copy").textContent = "📋 Copy"), 1500);
+  });
+
+  $("prompt-open-enhance")?.addEventListener("click", () => {
+    onOpenEnhance?.(input.value);
   });
 
   function render() {
