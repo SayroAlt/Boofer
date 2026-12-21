@@ -109,15 +109,9 @@ fn set_concise_at(path: &Path, enabled: bool) -> Result<(), String> {
 }
 
 fn claude_command() -> std::process::Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.args(["/C", "claude"]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        cmd
-    }
-    #[cfg(not(windows))]
-    crate::host::command("claude")
+    // Found on PATH by Boofer (see next::connectors::process::cli_command): a broken PATH entry
+    // no longer hides it, and the current folder is never searched.
+    crate::next::connectors::process::cli_command("claude")
 }
 
 fn which_claude() -> bool {

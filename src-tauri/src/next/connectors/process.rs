@@ -10,21 +10,50 @@ use super::CancelToken;
 use crate::next::error::{BooferError, ErrorCode, NextResult};
 use crate::next::util::tail;
 
-/// A CLI installed by npm (`claude`, `codex`): on Windows a `.cmd` shim that only `cmd` runs.
-/// No console window flashes. Arguments must have gone through `util::safe_arg`.
+/// A CLI installed by npm or natively (`claude`, `codex`). On Windows it is found on PATH by
+/// Boofer itself, entry by entry: never in the current folder (a project's own claude.cmd), and
+/// a broken PATH entry (a stray quote, which makes cmd ignore every entry after it) does not hide
+/// it. The file found is started directly: Rust quotes the arguments of a .cmd file safely.
+/// Arguments must have gone through `util::safe_arg`.
 pub fn cli_command(program: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/D", "/C", program]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        // cmd looks in the current folder before PATH: a claude.cmd in the project would run
-        // instead of the real CLI. This variable turns that search off.
+        let mut cmd = match find_on_path(program) {
+            Some(path) => Command::new(path),
+            None => {
+                let mut cmd = Command::new("cmd");
+                cmd.args(["/D", "/C", program]);
+                cmd
+            }
+        };
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // A launcher that runs cmd must not look in the current folder either.
         cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
         cmd
     }
     #[cfg(not(windows))]
     crate::host::command(program)
+}
+
+/// `program.exe`, `.com`, `.cmd` or `.bat` in an absolute PATH entry, quotes around entries ignored.
+#[cfg(windows)]
+pub fn find_on_path(program: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let path = path.to_string_lossy().into_owned();
+    for entry in path.split(';') {
+        let dir = std::path::Path::new(entry.trim().trim_matches('"'));
+        if !dir.is_absolute() {
+            continue;
+        }
+        for ext in ["exe", "com", "cmd", "bat"] {
+            let candidate = dir.join(format!("{program}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 /// `program --version`, first line, or None when it does not run within `timeout`.
@@ -211,6 +240,25 @@ mod tests {
         let mut out = String::new();
         let _ = run_lines(cmd, None, Duration::from_secs(20), &CancelToken::default(), &mut |l| out.push_str(l));
         assert!(!out.contains("hijacked"), "the project's own .cmd ran");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_a_program_after_a_broken_path_entry_but_never_in_a_relative_one() {
+        let dir = crate::settings::tests::TempDir::new("next-path");
+        let bin = dir.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("boofer-path-probe.cmd"), "@echo found %1\r\n").unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("C:\\Program Files\\WSL\";.;{};{}", bin.display(), old.to_string_lossy()));
+        let found = find_on_path("boofer-path-probe");
+        let mut out = String::new();
+        let mut cmd = cli_command("boofer-path-probe");
+        cmd.arg("ok");
+        let _ = run_lines(cmd, None, Duration::from_secs(20), &CancelToken::default(), &mut |l| out.push_str(l));
+        std::env::set_var("PATH", old);
+        assert_eq!(found, Some(bin.join("boofer-path-probe.cmd")));
+        assert_eq!(out.trim(), "found ok");
     }
 
     #[test]
