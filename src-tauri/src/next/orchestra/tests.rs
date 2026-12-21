@@ -108,7 +108,15 @@ fn parallel_runs_at_once_but_never_on_the_same_files() {
         }
         let now = r.fetch_add(1, SeqCst) + 1;
         p.fetch_max(now, SeqCst);
-        std::thread::sleep(Duration::from_millis(80));
+        // a and c share no file: each waits (a bounded time) to see the other one start.
+        if key != "b" {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while r.load(SeqCst) < 2 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            p.fetch_max(r.load(SeqCst), SeqCst);
+        }
+        std::thread::sleep(Duration::from_millis(20));
         r.fetch_sub(1, SeqCst);
         a.lock().unwrap().retain(|k| k != &key);
         answer(&format!("did {key}"))
@@ -119,7 +127,7 @@ fn parallel_runs_at_once_but_never_on_the_same_files() {
     let run = create_run(&hub, spec(RunMode::Parallel, agents, missions)).unwrap();
     start(&hub, &run.id).unwrap();
     let d = wait_for(&hub, &run.id, ended);
-    assert_eq!(d.run.status, RunStatus::Completed);
+    assert_eq!(d.run.status, RunStatus::Completed, "{:?} {:?}", d.run.status_reason, d.missions.iter().map(|m| (&m.key, m.status, m.error.as_ref().map(|e| e.message.clone()))).collect::<Vec<_>>());
     assert!(peak.load(SeqCst) >= 2, "missions without shared files run together");
     assert!(!*same_file_together.lock().unwrap(), "a and b claim the same files");
 }
