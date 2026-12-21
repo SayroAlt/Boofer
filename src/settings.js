@@ -10,7 +10,7 @@ import { createMascot } from "./ui/mascot.js";
 import { createUsageView } from "./ui/usage-view.js";
 import { createTokensView } from "./ui/tokens-view.js";
 import { createLiveView } from "./ui/live-view.js";
-import { createCommandCenter } from "./ui/command-center.js";
+import { createWorkspaceShell } from "./ui/workspace-shell.js";
 import { createStorageView } from "./ui/storage-view.js";
 import { PERKS, levelFor, loadXp } from "./core/level.js";
 import { clockTime } from "./core/format.js";
@@ -84,7 +84,7 @@ const SLEEP_CHOICES = [
 const isTauri = "__TAURI_INTERNALS__" in window;
 const DEV_SETTINGS = {
   display: "editor", notifications: true, notifyWhenSilent: true, notifyWhenWaiting: false, usageCardClaudeOnly: false, animationsOff: [], autoUpdate: true, targetApps: ["antigravity"], follow: false, glide: false, sounds: true, volume: 0.8,
-  size: 1, skin: "classique", accessory: "aucun", effect: "aucun", sleepAfter: 45, approvals: true, theme: "auto", dnd: false, dndUntil: 0, speech: true,
+  size: 1, skin: "classique", accessory: "aucun", effect: "aucun", sleepAfter: 45, approvals: true, theme: "dark", dnd: false, dndUntil: 0, speech: true,
   guard: true, guardCommands: [], dailyLimitPct: { anthropic: 100 }, repromptAi: false, watchVscode: true, watchTerminal: true,
 };
 const todayIso = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
@@ -722,8 +722,11 @@ setInterval(() => {
   if (page === "models") usage.refresh();
 }, 30_000);
 
-// One page per category. "settings" (tray, ghost menu) or an unknown name opens the first one.
-const PAGES = ["overview", "orchestrator", "look", "ghost", "alerts", "agents", "today", "general", "models", "live", "tokens", "storage"];
+// One page per category. "settings" (tray, ghost menu) opens Workspace overview by default.
+const WORKSPACE_PAGES = new Set(["overview", "chat", "enhance", "orchestrator"]);
+const WIDE_PAGES = new Set(["overview", "chat", "enhance", "orchestrator", "live"]);
+const SETTINGS_PAGES = new Set(["look", "ghost", "alerts", "agents", "today", "general"]);
+const PAGES = ["overview", "chat", "enhance", "orchestrator", "look", "ghost", "alerts", "agents", "today", "general", "models", "live", "tokens", "storage"];
 let page = PAGES[0];
 function showPage(next) {
   page = PAGES.includes(next) ? next : PAGES[0];
@@ -732,23 +735,39 @@ function showPage(next) {
     if (tab.dataset.page === page) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   });
+  // Auto-open the settings accordion when navigating to a settings sub-page
+  const settingsAccordion = document.querySelector(".bf-sb-settings");
+  if (settingsAccordion && SETTINGS_PAGES.has(page)) settingsAccordion.open = true;
+
   for (const name of PAGES) $(`page-${name}`).classList.toggle("hidden", page !== name);
   if (page === "models") usage.refresh();
   if (page === "tokens") tokens.refresh();
   if (page === "storage") storage.show();
   if (page === "live") live.start();
   else live.stop();
-  if (["overview", "orchestrator"].includes(page)) commandCenter.start(page);
-  else commandCenter.stop();
-  document.querySelector("main > div").classList.toggle("command-layout", ["overview", "orchestrator"].includes(page));
+  workspaceShell.onPageChange(page);
+  document.querySelector("main > div").classList.toggle("command-layout", WIDE_PAGES.has(page));
+  document.querySelector("main > div > header").classList.toggle("hidden", WORKSPACE_PAGES.has(page));
+  document.querySelector("main").classList.toggle("bf-chat-main", page === "chat");
   window.history.replaceState(null, "", `#${page}`);
 }
 document.querySelectorAll("[data-page]").forEach((tab) => tab.addEventListener("click", () => showPage(tab.dataset.page)));
+const workspaceShell = createWorkspaceShell({
+  isTauri,
+  call,
+  emit,
+  listen,
+  navigate: showPage,
+  getSettings: () => settings,
+});
 const usage = createUsageView({ call, settings: () => settings, save });
-const tokens = createTokensView({ call, isTauri });
+const tokens = createTokensView({
+  call,
+  isTauri,
+  onOpenEnhance: (text) => workspaceShell.openEnhanceWith(text),
+});
 const live = createLiveView({ call, isTauri, emit, listen });
 const storage = createStorageView({ call, isTauri, emit, listen });
-const commandCenter = createCommandCenter({ isTauri, emit, listen, navigate: showPage });
 $("install-hooks").addEventListener("click", async () => {
   try {
     await call("install_claude_hooks");
@@ -772,6 +791,7 @@ if (isTauri) {
 call("get_settings").then((loaded) => {
   settings = loaded;
   render();
+  workspaceShell.onPageChange(page);
 });
 refreshHooks();
 call("get_autostart").then((on) => ($("autostart").checked = on));

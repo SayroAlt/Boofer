@@ -1,9 +1,15 @@
 import { AgentAdapter } from "./base-adapter.js";
 import { duration } from "../core/format.js";
 import { State } from "../core/states.js";
+import {
+  beginToolAction,
+  createTurnTelemetry,
+  finishToolAction,
+  recordModifiedFile,
+  recordOutputTokens,
+  summarizeTelemetry,
+} from "../core/telemetry.js";
 
-const STEP_SCALE = 14;
-const MAX_ESTIMATE = 0.92;
 const VALID_STATES = new Set(Object.values(State));
 const EDIT_TOOLS = new Set([
   "edit_file",
@@ -16,8 +22,12 @@ const EDIT_TOOLS = new Set([
 
 /**
  * Antigravity IDE / Antigravity 2.0 adapter.
- * Receives live steps tailed from `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`
- * (or direct POSTs to `/event/antigravity`) and tracks Gemini 4 Argon, f3.8, Flash, etc.
+ *
+ * Truthful progress & real telemetry:
+ * - Never invents exponential percentages from step counts.
+ * - Extracts real progress ONLY when `update_steps` supplies an explicit plan
+ *   (or when a direct payload explicitly provides `progress`).
+ * - Tracks modified files, real tool latency, recent actions, and token/s generation rate.
  */
 export class AntigravityAdapter extends AgentAdapter {
   source = "antigravity";
@@ -25,12 +35,11 @@ export class AntigravityAdapter extends AgentAdapter {
   color = "#4285F4";
 
   #turns = new Map();
-  #meta = new Map(); // session_id → { model, project }
+  #meta = new Map();
 
   normalize(p) {
     if (!p) return null;
 
-    // Support direct generic payloads sent to /event/antigravity
     if (VALID_STATES.has(p.state)) {
       const progress = typeof p.progress === "number" ? Math.min(Math.max(p.progress, 0), 1) : null;
       const model = p.model ? formatModelName(p.model) : null;
@@ -55,6 +64,8 @@ export class AntigravityAdapter extends AgentAdapter {
     };
     this.#meta.set(id, saved);
 
+    const now = Date.now();
+
     switch (p.type) {
       case "USER_INPUT": {
         const content = String(p.content ?? "");
@@ -62,25 +73,31 @@ export class AntigravityAdapter extends AgentAdapter {
         const model = extractModelSelection(content) ?? (p.model ? formatModelName(p.model) : saved.model);
         const project = extractProjectFromMetadata(content) || saved.project;
         this.#meta.set(id, { model, project });
-        const turn = this.#newTurn(id, prompt, model, project);
-        return this.#out(id, turn, { state: State.THINKING, label: turn.label, progress: turn.progress });
+        const turn = this.#newTurn(id, prompt, model, project, now);
+        return this.#out(id, turn, { state: State.THINKING, label: turn.label, progress: null });
       }
 
       case "CHECKPOINT": {
-        const turn = this.#turn(id, saved);
+        const turn = this.#turn(id, saved, now);
         turn.label = "Compacting the context…";
-        return this.#out(id, turn, { state: State.THINKING, label: turn.label, progress: this.#progress(turn) });
+        return this.#out(id, turn, { state: State.THINKING, label: turn.label, progress: this.#realProgress(turn) });
       }
 
       case "PLANNER_RESPONSE": {
-        const turn = this.#turn(id, saved);
+        const turn = this.#turn(id, saved, now);
         if (p.model) {
           turn.model = formatModelName(p.model);
           this.#meta.set(id, { model: turn.model, project: turn.project });
         }
         const inTok = (p.input_tokens ?? 0) + (p.cache_read_tokens ?? 0);
         const outTok = p.output_tokens ?? 0;
-        if (inTok || outTok) turn.tokens += inTok + outTok;
+        if (inTok || outTok) {
+          turn.tokens += inTok + outTok;
+          if (outTok > 0) {
+            turn.outputTokens += outTok;
+            recordOutputTokens(turn.telemetry, turn.outputTokens, now);
+          }
+        }
 
         const calls = Array.isArray(p.tool_calls) ? p.tool_calls : [];
         if (calls.length > 0) {
@@ -92,58 +109,105 @@ export class AntigravityAdapter extends AgentAdapter {
               turn.project = inferProjectFromPath(path);
               this.#meta.set(id, { model: turn.model, project: turn.project });
             }
-            if (EDIT_TOOLS.has(tc.name) && path) turn.files.add(path);
+            if (tc.name === "update_steps" && Array.isArray(args.steps)) {
+              this.#applySteps(turn, args.steps, now);
+            }
+            if (EDIT_TOOLS.has(tc.name) && path) {
+              turn.files.add(path);
+              recordModifiedFile(
+                turn.telemetry,
+                path,
+                tc.name === "write_file" || tc.name === "write_to_file" ? "write" : "edit",
+                now,
+              );
+            }
             if (tc.name === "invoke_subagent") turn.subagents++;
-            turn.label = this.#describeTool(tc.name, args);
+            const desc = this.#describeTool(tc.name, args);
+            turn.label = desc.label;
+            turn.actionDetail = desc.detail;
+            beginToolAction(turn.telemetry, {
+              tool: tc.name || "tool",
+              label: desc.label,
+              detail: desc.detail,
+              file: path,
+              now,
+            });
           }
           if (calls.some((tc) => tc.name === "ask_question")) {
-            return this.#out(id, turn, { state: State.ATTENTION, label: "Needs your answer!" });
+            return this.#out(id, turn, { state: State.ATTENTION, label: "Waiting for your answer" });
           }
-          return this.#out(id, turn, { state: State.TOOL, label: turn.label, progress: this.#progress(turn) });
+          return this.#out(id, turn, { state: State.TOOL, label: turn.label, progress: this.#realProgress(turn) });
         }
 
-        // No tool calls: if a background task is still running, stay in TOOL state.
         if (turn.backgroundRunning) {
-          return this.#out(id, turn, { state: State.TOOL, label: turn.label, progress: this.#progress(turn) });
+          return this.#out(id, turn, { state: State.TOOL, label: turn.label, progress: this.#realProgress(turn) });
         }
 
         if (p.status === "DONE") {
+          finishToolAction(turn.telemetry, { status: "done", now });
           this.#turns.delete(id);
           const who = turn.project || turn.model || this.name;
           return this.#out(id, turn, {
             state: State.DONE,
             headline: `${who} a fini !`,
-            label: `Done in ${duration(Date.now() - turn.startedAt)}`,
+            label: `Done in ${duration(now - turn.startedAt)}`,
           });
         }
-        return this.#out(id, turn, { state: State.STREAMING, label: "Writing…", progress: this.#progress(turn) });
+        return this.#out(id, turn, { state: State.STREAMING, label: "Writing response…", progress: this.#realProgress(turn) });
       }
 
       case "SYSTEM_MESSAGE": {
-        const turn = this.#turn(id, saved);
+        const turn = this.#turn(id, saved, now);
         turn.backgroundRunning = false;
-        return this.#out(id, turn, { state: State.THINKING, label: "Reading the result…", progress: this.#progress(turn) });
+        finishToolAction(turn.telemetry, { status: "done", now });
+        return this.#out(id, turn, { state: State.THINKING, label: "Processing tool result…", progress: this.#realProgress(turn) });
       }
 
       case "GENERIC":
       case "VIEW_FILE":
       case "LIST_DIRECTORY":
       case "GREP_SEARCH": {
-        const turn = this.#turn(id, saved);
+        const turn = this.#turn(id, saved, now);
         if (p.status === "RUNNING") {
           turn.backgroundRunning = true;
-          return this.#out(id, turn, { state: State.TOOL, label: turn.label, progress: this.#progress(turn) });
+          return this.#out(id, turn, { state: State.TOOL, label: turn.label, progress: this.#realProgress(turn) });
         }
         if (p.status === "ERROR") {
           turn.errors++;
-          return this.#out(id, turn, { state: State.THINKING, label: `Failed: ${turn.label}`, progress: this.#progress(turn) });
+          finishToolAction(turn.telemetry, { status: "error", errorLabel: `Failed: ${turn.label}`, now });
+          return this.#out(id, turn, { state: State.THINKING, label: `Failed: ${turn.label}`, progress: this.#realProgress(turn) });
         }
-        return this.#out(id, turn, { state: State.THINKING, label: turn.label, progress: this.#progress(turn) });
+        finishToolAction(turn.telemetry, { status: "done", now });
+        return this.#out(id, turn, { state: State.THINKING, label: turn.label, progress: this.#realProgress(turn) });
       }
 
       default:
         return null;
     }
+  }
+
+  #applySteps(turn, steps, now) {
+    const normalized = steps
+      .filter((s) => s && typeof s.title === "string")
+      .map((s) => ({
+        title: cleanLine(s.title, 120),
+        status: s.status === "done" ? "done" : s.status === "in_progress" ? "in_progress" : "pending",
+      }));
+    const prevDone = turn.stepsList.filter((s) => s.status === "done").length;
+    const nextDone = normalized.filter((s) => s.status === "done").length;
+    if (nextDone > prevDone && turn.activeStepStartedAt) {
+      turn.completedStepDurations.push(Math.max(500, now - turn.activeStepStartedAt));
+      turn.activeStepStartedAt = now;
+    } else if (!turn.activeStepStartedAt && normalized.some((s) => s.status === "in_progress")) {
+      turn.activeStepStartedAt = now;
+    }
+    turn.stepsList = normalized;
+  }
+
+  #realProgress(turn) {
+    if (!turn.stepsList.length) return null;
+    const done = turn.stepsList.filter((s) => s.status === "done").length;
+    return Math.min(0.99, done / turn.stepsList.length);
   }
 
   #out(id, turn, rest) {
@@ -156,36 +220,41 @@ export class AntigravityAdapter extends AgentAdapter {
     };
   }
 
-  #newTurn(id, prompt, model, project) {
+  #newTurn(id, prompt, model, project, now = Date.now()) {
     const turn = {
-      startedAt: Date.now(),
-      prompt: prompt ? truncate(prompt, 80) : "",
+      startedAt: now,
+      prompt: prompt ? cleanLine(prompt, 240) : "",
       model: model || "Gemini 4 Argon (f3.8)",
       project: project || "",
       steps: 0,
       tokens: 0,
+      outputTokens: 0,
       files: new Set(),
       errors: 0,
       subagents: 0,
-      progress: 0.04,
       label: "Thinking…",
+      actionDetail: "",
       backgroundRunning: false,
+      stepsList: [],
+      activeStepStartedAt: null,
+      completedStepDurations: [],
+      telemetry: createTurnTelemetry(now),
     };
     this.#turns.set(id, turn);
     return turn;
   }
 
-  #turn(id, saved) {
-    return this.#turns.get(id) ?? this.#newTurn(id, "", saved.model, saved.project);
-  }
-
-  #progress(turn) {
-    const value = MAX_ESTIMATE * (1 - Math.exp(-turn.steps / STEP_SCALE));
-    turn.progress = Math.min(0.97, Math.max(turn.progress, value));
-    return turn.progress;
+  #turn(id, saved, now = Date.now()) {
+    return this.#turns.get(id) ?? this.#newTurn(id, "", saved.model, saved.project, now);
   }
 
   #details(turn) {
+    const stepsList = turn.stepsList;
+    const done = stepsList.filter((s) => s.status === "done").length;
+    const current = stepsList.find((s) => s.status === "in_progress");
+    const remainingSteps = stepsList.filter((s) => s.status !== "done").map((s) => s.title);
+    const telem = summarizeTelemetry(turn.telemetry);
+
     return {
       prompt: turn.prompt,
       model: turn.model,
@@ -194,42 +263,63 @@ export class AntigravityAdapter extends AgentAdapter {
       files: turn.files.size,
       errors: turn.errors,
       subagents: turn.subagents,
-      step: null,
+      actionDetail: turn.actionDetail || "",
+      progressKind: stepsList.length ? "exact" : "indeterminate",
+      stepDurationsMs: [...turn.completedStepDurations],
+      stepsList: [...stepsList],
+      remainingSteps,
+      step: stepsList.length
+        ? {
+            index: Math.min(done + 1, stepsList.length),
+            done,
+            count: stepsList.length,
+            name: current ? current.title : "",
+            progress: null,
+            startedAt: turn.activeStepStartedAt,
+          }
+        : null,
+      ...telem,
     };
   }
 
   #describeTool(name, args) {
-    const file = basename(args.Path ?? args.TargetFile ?? args.AbsolutePath ?? args.DirectoryPath);
+    const rawPath = args.Path ?? args.TargetFile ?? args.AbsolutePath ?? args.DirectoryPath ?? "";
+    const file = basename(rawPath);
     switch (name) {
       case "edit_file":
       case "multi_edit":
       case "replace_file_content":
       case "multi_replace_file_content":
-        return `Editing ${file || "a file"}`;
+        return { label: `Editing ${file || "file"}`, detail: rawPath };
       case "write_file":
       case "write_to_file":
-        return `Writing ${file || "a file"}`;
+        return { label: `Writing ${file || "file"}`, detail: rawPath };
       case "read_file":
       case "view_file":
       case "view_file_outline":
       case "view_code_item":
-        return `Reading ${file || "a file"}`;
+        return { label: `Reading ${file || "file"}`, detail: rawPath };
       case "run_command":
-        return args.toolSummary ? truncate(args.toolSummary) : `Running: ${truncate(args.CommandLine ?? "")}`;
+        return {
+          label: args.toolSummary ? cleanLine(args.toolSummary, 100) : `Running: ${cleanLine(args.CommandLine ?? "", 100)}`,
+          detail: cleanLine(args.CommandLine ?? "", 160),
+        };
       case "grep_search":
-        return `Searching “${truncate(args.Query ?? "", 24)}”`;
+        return { label: `Searching “${cleanLine(args.Query ?? "", 60)}”`, detail: args.Query ?? "" };
       case "list_dir":
       case "find_by_name":
-        return `Exploring ${file || "the folder"}`;
+        return { label: `Exploring ${file || "folder"}`, detail: rawPath };
       case "search_web":
       case "read_url_content":
-        return `Searching: ${truncate(args.query ?? args.Url ?? "", 30)}`;
+        return { label: `Searching: ${cleanLine(args.query ?? args.Url ?? "", 80)}`, detail: args.query ?? args.Url ?? "" };
       case "invoke_subagent":
-        return `Delegating: ${truncate(args.Role ?? args.TypeName ?? "subagent")}`;
+        return { label: `Delegating: ${cleanLine(args.Role ?? args.TypeName ?? "subagent", 80)}`, detail: args.Role ?? "" };
       case "call_mcp_tool":
-        return `Using ${args.ServerName ?? args.ToolName ?? "MCP"}`;
+        return { label: `Using ${args.ServerName ?? args.ToolName ?? "MCP"}`, detail: `${args.ServerName ?? ""}:${args.ToolName ?? ""}` };
+      case "update_steps":
+        return { label: "Updating execution plan", detail: `${args.steps?.length ?? 0} steps` };
       default:
-        return args.toolSummary ? truncate(args.toolSummary) : name ? `Using ${name}` : "Working…";
+        return { label: args.toolSummary ? cleanLine(args.toolSummary, 100) : name ? `Using ${name}` : "Working…", detail: "" };
     }
   }
 }
@@ -244,15 +334,9 @@ export function formatModelName(raw) {
   if (lower === "gemini 3.8 flash" || lower === "gemini-3.8-flash" || lower === "f3.8-flash" || lower === "f3.8 flash") {
     return "Gemini 3.8 Flash";
   }
-  if (lower === "gemini 3.5 flash" || lower === "gemini-3.5-flash") {
-    return "Gemini 3.5 Flash";
-  }
-  if (lower === "gemini 2.5 flash" || lower === "gemini-2.5-flash") {
-    return "Gemini 2.5 Flash";
-  }
-  if (lower === "gemini 2.5 pro" || lower === "gemini-2.5-pro") {
-    return "Gemini 2.5 Pro";
-  }
+  if (lower === "gemini 3.5 flash" || lower === "gemini-3.5-flash") return "Gemini 3.5 Flash";
+  if (lower === "gemini 2.5 flash" || lower === "gemini-2.5-flash") return "Gemini 2.5 Flash";
+  if (lower === "gemini 2.5 pro" || lower === "gemini-2.5-pro") return "Gemini 2.5 Pro";
   return cleaned;
 }
 
@@ -262,7 +346,6 @@ function extractTag(text, tag) {
 }
 
 function extractModelSelection(text) {
-  // "…`Model Selection` from A to Gemini 3.1 Pro (High). No need…": versions have dots, so stop at ". ".
   const m = text.match(/setting `Model Selection` from .+? to (.+?)(?:\.\s|\.?$|\r|\n)/im);
   if (!m) return null;
   const val = m[1].replace(/`/g, "").trim();
@@ -274,7 +357,6 @@ function extractProjectFromMetadata(text) {
   if (!meta) return "";
   const docMatch =
     meta.match(/(?:Active Document|-\s*)([A-Za-z]:[\\/][^\r\n(]+)/) ??
-    // Same places as extract_project_from_content (antigravity.rs), on Linux and macOS.
     meta.match(/(?:Active Document:?|-)[ \t]+(\/[^\r\n(]+)/);
   return docMatch ? inferProjectFromPath(docMatch[1].trim()) : "";
 }
@@ -290,7 +372,7 @@ function parseArgs(rawArgs) {
   if (!rawArgs || typeof rawArgs !== "object") return {};
   const out = {};
   for (const [k, v] of Object.entries(rawArgs)) {
-    if (typeof v === "string" && v.startsWith('"') && v.endsWith('"')) {
+    if (typeof v === "string" && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("[") && v.endsWith("]")) || (v.startsWith("{") && v.endsWith("}")))) {
       try {
         out[k] = JSON.parse(v);
         continue;
@@ -307,7 +389,7 @@ function basename(path) {
   return path ? String(path).split(/[\\/]/).filter(Boolean).pop() : "";
 }
 
-function truncate(text, max = 40) {
-  const line = String(text).split("\n")[0].trim();
+function cleanLine(text, max = 120) {
+  const line = String(text ?? "").replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
