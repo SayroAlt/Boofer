@@ -13,7 +13,6 @@ pub struct Findings {
     pub symptom: bool,
     pub expected: bool,
     pub location: bool,
-    pub content_words: usize,
 }
 
 pub fn detect_language(text: &str) -> Language {
@@ -248,7 +247,6 @@ pub fn analyze(request: &EnhanceRequest) -> (EnhanceAnalysis, Findings) {
         symptom: SYMPTOM_HINTS.iter().any(|h| has_phrase(&lower, h)) || terms.iter().any(|t| t.contains("Error") || t.starts_with('`')) || text.contains("```"),
         expected: EXPECTED_HINTS.iter().any(|h| has_phrase(&lower, h)),
         location: specific_terms > 0 || !files.is_empty(),
-        content_words: content.len(),
     };
     let mut d = Draft { issues: Vec::new(), questions: Vec::new() };
 

@@ -2,7 +2,7 @@
 //! window. In tests: a recorder, so the engines run without a window.
 
 use serde::Serialize;
-use std::sync::Mutex;
+
 
 pub const CONNECTORS_CHANGED: &str = "next:connectors-changed";
 pub const CONVERSATION_UPDATED: &str = "next:conversation-updated";
@@ -37,15 +37,18 @@ impl EventSink for TauriSink {
 }
 
 /// Keeps every event, for tests.
+#[cfg(test)]
 #[derive(Default)]
-pub struct Recorder(pub Mutex<Vec<(String, serde_json::Value)>>);
+pub struct Recorder(pub std::sync::Mutex<Vec<(String, serde_json::Value)>>);
 
+#[cfg(test)]
 impl EventSink for Recorder {
     fn emit_value(&self, event: &str, payload: serde_json::Value) {
         self.0.lock().unwrap().push((event.to_string(), payload));
     }
 }
 
+#[cfg(test)]
 impl Recorder {
     pub fn named(&self, event: &str) -> Vec<serde_json::Value> {
         self.0.lock().unwrap().iter().filter(|(e, _)| e == event).map(|(_, v)| v.clone()).collect()

@@ -205,14 +205,6 @@ impl Store {
 
     // ---------- messages ----------
 
-    pub fn next_seq(&self, conversation_id: &str) -> NextResult<u32> {
-        Ok(self.db().query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE conversation_id = ?1",
-            [conversation_id],
-            |r| r.get(0),
-        )?)
-    }
-
     pub fn put_message(&self, m: &Message) -> NextResult<()> {
         self.db().execute(
             "INSERT INTO messages (id, conversation_id, seq, status, text, created_at, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -238,6 +230,7 @@ impl Store {
         Ok(m)
     }
 
+    #[cfg(test)]
     pub fn get_message(&self, id: &str) -> NextResult<Option<Message>> {
         let text: Option<String> =
             self.db().query_row("SELECT data FROM messages WHERE id = ?1", [id], |r| r.get(0)).optional()?;
@@ -261,6 +254,7 @@ impl Store {
         Ok((messages, more))
     }
 
+    #[cfg(test)]
     pub fn messages_after(&self, conversation_id: &str, seq: u32) -> NextResult<Vec<Message>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT data FROM messages WHERE conversation_id = ?1 AND seq > ?2 ORDER BY seq")?;

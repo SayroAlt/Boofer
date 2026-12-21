@@ -719,8 +719,8 @@ pub fn export(hub: &Hub, id: &str, format: &str, save: bool) -> NextResult<Expor
     Ok(ExportResult { file_name, mime: mime.into(), content, saved_path })
 }
 
-pub fn add_link(hub: &Hub, request: LinkCreate) -> NextResult<Conversation> {
-    let url = request.url.trim();
+/// The host of an https link to a known AI chat site, or the contract's error.
+pub fn add_link_check(url: &str) -> NextResult<String> {
     let host = url
         .strip_prefix("https://")
         .and_then(|rest| rest.split(['/', '?', '#']).next())
@@ -728,9 +728,15 @@ pub fn add_link(hub: &Hub, request: LinkCreate) -> NextResult<Conversation> {
         .map(str::to_lowercase)
         .filter(|h| LINK_HOSTS.contains(&h.as_str()))
         .ok_or_else(|| BooferError::invalid("url", "Only https links to a known AI chat site are accepted."))?;
-    if url.chars().any(char::is_whitespace) || url.len() > 2000 {
+    if url.chars().any(|c| c.is_whitespace() || c == '"' || c.is_control()) || url.len() > 2000 {
         return Err(BooferError::invalid("url", "This link is not valid."));
     }
+    Ok(host)
+}
+
+pub fn add_link(hub: &Hub, request: LinkCreate) -> NextResult<Conversation> {
+    let url = request.url.trim();
+    let host = add_link_check(url)?;
     if let Some(existing) = hub.store.conversation_by_external(request.connector_id.unwrap_or(ConnectorId::Manual), url)? {
         return hub.conversation(&existing);
     }

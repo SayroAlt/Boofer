@@ -30,7 +30,12 @@ pub struct Hub {
 }
 
 impl Hub {
+    #[cfg(test)]
     pub fn new(store: Store, sink: Arc<dyn EventSink>, registry: Registry, secrets: Secrets) -> Arc<Hub> {
+        Hub::build(store, sink, registry, secrets, None)
+    }
+
+    pub fn build(store: Store, sink: Arc<dyn EventSink>, registry: Registry, secrets: Secrets, export_dir: Option<PathBuf>) -> Arc<Hub> {
         let config = config::load_config(&store);
         Arc::new(Hub {
             store,
@@ -39,7 +44,7 @@ impl Hub {
             secrets,
             config: Mutex::new(config),
             work_dir: std::env::temp_dir().join("booffer-compress"),
-            export_dir: None,
+            export_dir,
             busy: Mutex::new(HashMap::new()),
             runs: Mutex::new(HashMap::new()),
         })

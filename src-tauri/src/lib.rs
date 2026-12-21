@@ -554,12 +554,50 @@ pub fn run() {
             resolve_permission,
             resolve_guard,
             apps::running_apps,
+            // Boofer Next (docs/boofer-next-contract.md)
+            next::commands::next_contract_info,
+            next::commands::connectors_list,
+            next::commands::connectors_refresh,
+            next::commands::connector_configure,
+            next::commands::models_list,
+            next::commands::enhance_analyze,
+            next::commands::enhance_run,
+            next::commands::enhance_providers,
+            next::commands::orchestra_create_run,
+            next::commands::orchestra_start_run,
+            next::commands::orchestra_pause_run,
+            next::commands::orchestra_resume_run,
+            next::commands::orchestra_cancel_run,
+            next::commands::orchestra_update_limits,
+            next::commands::orchestra_get_run,
+            next::commands::orchestra_list_runs,
+            next::commands::orchestra_post_message,
+            next::commands::orchestra_submit_handoff,
+            next::commands::orchestra_delete_run,
+            next::commands::conversations_list,
+            next::commands::conversation_get,
+            next::commands::conversation_create,
+            next::commands::conversation_send,
+            next::commands::conversation_cancel,
+            next::commands::conversation_update,
+            next::commands::conversation_delete,
+            next::commands::conversation_export,
+            next::commands::conversations_search,
+            next::commands::sessions_scan,
+            next::commands::sessions_import,
+            next::commands::conversation_add_link,
+            next::commands::conversation_open_external,
+            next::commands::approvals_list,
+            next::commands::approvals_resolve,
+            next::commands::next_config_get,
+            next::commands::next_config_set,
             quit
         ])
         .setup(move |app| {
             let loaded = settings::load(app.handle());
             let initial = loaded.current.lock().unwrap().clone();
             app.manage(loaded);
+            app.manage(next::init(app.handle()));
             settings::apply(app.handle(), &initial);
             build_tray(app.handle())?;
             migrate::remove_old_install();
