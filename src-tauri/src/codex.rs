@@ -113,7 +113,7 @@ fn is_rollout(path: &Path) -> bool {
 }
 
 /// Everything decodable so far (the end of a file being written may be incomplete).
-fn decode_partial(path: &Path) -> String {
+pub(crate) fn decode_partial(path: &Path) -> String {
     let mut out = Vec::new();
     if let Ok(mut file) = std::fs::File::open(path) {
         if path.extension().is_some_and(|ext| ext == "jsonl") {
