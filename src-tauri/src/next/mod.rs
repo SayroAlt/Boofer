@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod connectors;
+pub mod enhance;
 pub mod error;
 pub mod events;
 pub mod store;
