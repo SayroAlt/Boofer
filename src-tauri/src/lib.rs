@@ -6,6 +6,7 @@ mod codex;
 mod guard;
 mod host;
 mod migrate;
+mod next;
 mod permission;
 mod pet;
 mod session_stats;
